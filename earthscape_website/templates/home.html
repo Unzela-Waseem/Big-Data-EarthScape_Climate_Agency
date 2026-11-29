@@ -99,16 +99,58 @@
         <h2>One clear view of the climate signals</h2>
       </div>
       <div class="feature-grid">
-        <article class="feature-tile"><i class="bi bi-thermometer-sun"></i>
-          <h3>Temperature records</h3><p>Monthly global anomalies from 1880 onward.</p></article>
-        <article class="feature-tile"><i class="bi bi-cloud-haze2"></i>
-          <h3>CO₂ &amp; GHG analysis</h3><p>Atmospheric CO₂ and annual emissions trends.</p></article>
-        <article class="feature-tile"><i class="bi bi-graph-up-arrow"></i>
-          <h3>Future predictions</h3><p>Direct model forecasts with uncertainty bounds.</p></article>
-        <article class="feature-tile"><i class="bi bi-bell"></i>
-          <h3>Smart alerts</h3><p>Threshold-based severity reviewed by admins.</p></article>
-        <article class="feature-tile"><i class="bi bi-chat-square-text"></i>
-          <h3>Feedback &amp; support</h3><p>Send a request and follow its status.</p></article>
+        <article class="feature-tile">
+          <div class="feature-top"><span class="feature-index">01</span><span class="feature-icon"><i class="bi bi-thermometer-sun"></i></span></div>
+          <h3>Temperature records</h3><p>Monthly global anomalies from 1880 onward.</p>
+          <a class="feature-link" href="{{ url_for('explorer') }}">Explore records <i class="bi bi-arrow-up-right"></i></a>
+        </article>
+        <article class="feature-tile">
+          <div class="feature-top"><span class="feature-index">02</span><span class="feature-icon"><i class="bi bi-cloud-haze2"></i></span></div>
+          <h3>CO₂ &amp; GHG analysis</h3><p>Atmospheric CO₂ and annual emissions trends.</p>
+          <a class="feature-link" href="{{ url_for('analysis') }}">View analysis <i class="bi bi-arrow-up-right"></i></a>
+        </article>
+        <article class="feature-tile">
+          <div class="feature-top"><span class="feature-index">03</span><span class="feature-icon"><i class="bi bi-graph-up-arrow"></i></span></div>
+          <h3>Future predictions</h3><p>Direct model forecasts with uncertainty bounds.</p>
+          <a class="feature-link" href="{{ url_for('predict') }}">Open prediction <i class="bi bi-arrow-up-right"></i></a>
+        </article>
+        <article class="feature-tile">
+          <div class="feature-top"><span class="feature-index">04</span><span class="feature-icon"><i class="bi bi-bell"></i></span></div>
+          <h3>Smart alerts</h3><p>Threshold-based severity reviewed by admins.</p>
+          <a class="feature-link" href="{{ url_for('alerts_page') }}">Check alerts <i class="bi bi-arrow-up-right"></i></a>
+        </article>
+        <article class="feature-tile">
+          <div class="feature-top"><span class="feature-index">05</span><span class="feature-icon"><i class="bi bi-chat-square-text"></i></span></div>
+          <h3>Feedback &amp; support</h3><p>Send a request and follow its status.</p>
+          <a class="feature-link" href="{{ url_for('feedback') }}">Contact the team <i class="bi bi-arrow-up-right"></i></a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ PLATFORM SNAPSHOT ============ -->
+  <section class="home-section signal-section" id="signals">
+    <div class="home-container">
+      <div class="section-head split signal-heading">
+        <div><span class="eyebrow">Platform snapshot</span><h2>Signals you can act on</h2></div>
+        <p>One workspace for the evidence, the forecast and the next decision.</p>
+      </div>
+      <div class="signal-grid">
+        <article class="signal-card signal-card-pulse">
+          <div class="signal-card-head"><span class="signal-icon"><i class="bi bi-activity"></i></span><span class="signal-status"><i></i> Connected</span></div>
+          <span class="signal-kicker">Climate pulse</span><strong class="signal-value">1,762</strong><p>Monthly records flowing into one clear view.</p>
+          <div class="signal-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+        </article>
+        <article class="signal-card signal-card-forecast">
+          <div class="signal-card-head"><span class="signal-icon"><i class="bi bi-calendar2-week"></i></span><span class="signal-status">Model v3_direct</span></div>
+          <span class="signal-kicker">Forecast horizon</span><strong class="signal-value">12 <small>months</small></strong><p>Future estimates with uncertainty intervals.</p>
+          <div class="signal-line" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+        </article>
+        <article class="signal-card signal-card-alerts">
+          <div class="signal-card-head"><span class="signal-icon"><i class="bi bi-shield-check"></i></span><span class="signal-status">Reviewed</span></div>
+          <span class="signal-kicker">Alert readiness</span><strong class="signal-value">3 <small>levels</small></strong><p>Clear severity bands for faster response.</p>
+          <div class="signal-levels" aria-hidden="true"><span>Watch</span><span>High</span><span>Critical</span></div>
+        </article>
       </div>
     </div>
   </section>
@@ -122,6 +164,7 @@
         <p>EarthScape presents the results of an existing climate-data processing and modelling workflow in a usable
           web portal. The website displays cleaned tabular data and notebook results; it does not process raw
           satellite imagery.</p>
+        <div class="mission-points"><span><i class="bi bi-check2"></i> NASA temperature history</span><span><i class="bi bi-check2"></i> NOAA CO₂ and ONI signals</span><span><i class="bi bi-check2"></i> Transparent forecast intervals</span></div>
         <a href="{{ url_for('login') }}" class="btn btn-glow">Explore the platform <i class="bi bi-arrow-right ms-1"></i></a>
       </div>
       <figure class="mission-visual">
@@ -142,22 +185,22 @@
         <article class="insight-tile cond-hot">
           <img src="{{ url_for('static', filename='img/temperature.png') }}" alt="Temperature trends" loading="lazy">
           <div class="cond-fx"></div>
-          <h3>Temperature trends</h3><p>Historical anomalies and warming patterns.</p>
+          <span class="insight-kicker">Signal 01 · NASA</span><h3>Temperature trends</h3><p>Historical anomalies and warming patterns.</p><a href="{{ url_for('analysis') }}" aria-label="Explore temperature trends"><i class="bi bi-arrow-up-right"></i></a>
         </article>
         <article class="insight-tile cond-fog">
           <img src="{{ url_for('static', filename='img/co2.png') }}" alt="CO2 and emissions" loading="lazy">
           <div class="cond-fx"></div>
-          <h3>CO₂ &amp; emissions</h3><p>Monthly CO₂ and annual GHG indicators.</p>
+          <span class="insight-kicker">Signal 02 · NOAA + OWID</span><h3>CO₂ &amp; emissions</h3><p>Monthly CO₂ and annual GHG indicators.</p><a href="{{ url_for('analysis') }}" aria-label="Explore CO2 and emissions"><i class="bi bi-arrow-up-right"></i></a>
         </article>
         <article class="insight-tile cond-snow">
           <img src="{{ url_for('static', filename='img/arctic.png') }}" alt="Arctic and ENSO" loading="lazy">
           <div class="cond-fx"></div>
-          <h3>Arctic &amp; ENSO insights</h3><p>Lagged ONI features and regional warming results.</p>
+          <span class="insight-kicker">Signal 03 · ENSO</span><h3>Arctic &amp; ENSO insights</h3><p>Lagged ONI features and regional warming results.</p><a href="{{ url_for('analysis') }}" aria-label="Explore Arctic and ENSO insights"><i class="bi bi-arrow-up-right"></i></a>
         </article>
         <article class="insight-tile cond-storm">
           <img src="{{ url_for('static', filename='img/anomaly.png') }}" alt="Anomaly watch" loading="lazy">
           <div class="cond-fx"></div>
-          <h3>Anomaly watch</h3><p>Residual-method flags with documented metrics.</p>
+          <span class="insight-kicker">Signal 04 · Alerts</span><h3>Anomaly watch</h3><p>Residual-method flags with documented metrics.</p><a href="{{ url_for('alerts_page') }}" aria-label="Explore anomaly watch"><i class="bi bi-arrow-up-right"></i></a>
         </article>
       </div>
     </div>
