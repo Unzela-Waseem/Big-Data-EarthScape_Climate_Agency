@@ -28,7 +28,7 @@
   <section class="home-hero">
     <div class="hero-bg earth-stage" data-earth aria-hidden="true">
       <canvas class="earth-fallback"></canvas>
-      <video autoplay muted loop playsinline preload="auto">
+      <video autoplay muted loop playsinline preload="auto" data-video-start="10" data-video-end="60" data-video-rate="2">
         <source src="{{ url_for('static', filename='video/earth.webm') }}" type="video/webm">
         <source src="{{ url_for('static', filename='video/earth.mp4') }}" type="video/mp4">
       </video>

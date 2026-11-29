@@ -360,11 +360,34 @@
       const video = $('video', stage), globe = $('.earth-fallback', stage);
       if (globe) startGlobe(globe);
       if (!video) return;
+      const startAt = Math.max(0, Number(video.dataset.videoStart || 10));
+      const endAt = Math.max(startAt + 0.1, Number(video.dataset.videoEnd || 60));
+      const playbackRate = Math.max(0.1, Number(video.dataset.videoRate || 2));
+      const seekToStart = () => {
+        video.playbackRate = playbackRate;
+        if (video.duration && endAt > video.duration) return;
+        try { video.currentTime = startAt; } catch (_) { }
+      };
+      video.addEventListener('loadedmetadata', seekToStart);
+      video.addEventListener('durationchange', seekToStart);
+      video.addEventListener('timeupdate', () => {
+        if (video.currentTime >= endAt) {
+          seekToStart();
+          const restart = video.play && video.play();
+          if (restart && restart.catch) restart.catch(() => { });
+        }
+      });
+      video.addEventListener('ended', () => {
+        seekToStart();
+        const restart = video.play && video.play();
+        if (restart && restart.catch) restart.catch(() => { });
+      });
       const ok = () => stage.classList.add('has-video');
       const bad = () => stage.classList.remove('has-video');
       video.addEventListener('playing', ok);
       video.addEventListener('error', bad);
       $$('source', video).forEach(s => s.addEventListener('error', bad));
+      seekToStart();
       const p = video.play && video.play(); if (p && p.catch) p.catch(bad);
     });
   }
