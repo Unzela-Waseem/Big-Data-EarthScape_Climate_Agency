@@ -1,0 +1,130 @@
+{% extends 'base.html' %}
+{% block title %}Sign in — EarthScape Climate Agency{% endblock %}
+
+{% block content %}
+<div class="login-page-wrap">
+  <div class="login-modal-box">
+
+    <!-- Left Side: Login Form -->
+    <div class="login-left-panel">
+      <div>
+        <div class="login-brand-header">
+          <a href="{{ url_for('home') }}" class="login-brand-pill" title="EarthScape Climate Agency">
+            <img src="{{ url_for('static', filename='img/logo-tight.png') }}" alt="EarthScape Climate Agency" class="login-brand-logo">
+          </a>
+        </div>
+
+        <div class="login-form-heading">
+          <h1>Welcome back</h1>
+          <p>Access the EarthScape Climate Agency portal</p>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="login-card-alerts mb-3">
+              {% for category, message in messages %}
+                <div class="alert alert-{{ 'danger' if category in ['error', 'danger'] else category }} py-2 px-3 small rounded-pill d-flex align-items-center gap-2 mb-2" role="alert">
+                  <i class="bi bi-exclamation-circle-fill"></i>
+                  <span>{{ message }}</span>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+
+        <form method="post" action="{{ url_for('login') }}" class="login-pill-form" id="loginForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+          <div class="login-field-group">
+            <label class="login-pill-label" for="username">Username</label>
+            <input class="login-pill-input" id="username" name="username" autocomplete="username"
+                   placeholder="Enter your username" required autofocus>
+          </div>
+
+          <div class="login-field-group">
+            <label class="login-pill-label" for="password">Password</label>
+            <div class="login-pwd-wrapper">
+              <input class="login-pill-input" type="password" id="password" name="password"
+                     autocomplete="current-password" placeholder="••••••••••••" required>
+              <button type="button" class="pwd-eye-toggle" id="togglePasswordBtn" aria-label="Toggle password visibility">
+                <i class="bi bi-eye" id="pwdEyeIcon"></i>
+              </button>
+            </div>
+          </div>
+
+          <button class="btn-theme-pill" type="submit">
+            <span>Sign In</span>
+            <i class="bi bi-arrow-right"></i>
+          </button>
+        </form>
+      </div>
+
+      <div class="login-left-footer">
+        <span>Authorized Personnel Only</span>
+        <a href="{{ url_for('home') }}">Terms &amp; Conditions</a>
+      </div>
+    </div>
+
+    <!-- Right Side: Thematic Visual Card -->
+    <div class="login-right-visual">
+      <img src="{{ url_for('static', filename='img/earth_network.jpg') }}" alt="EarthScape Climate Network" class="visual-photo-img">
+      <div class="visual-photo-overlay"></div>
+
+      <!-- Top Row: Floating Status Badge & Close Button -->
+      <div class="visual-top-bar">
+        <div class="floating-telemetry-badge">
+          <span class="live-dot-pulse"></span>
+          <div>
+            <strong>Climate Briefing 09:30 AM</strong>
+            <small>Live Satellite Telemetry</small>
+          </div>
+        </div>
+        <a href="{{ url_for('home') }}" class="btn-card-close" title="Back to home" aria-label="Close">
+          <i class="bi bi-x-lg"></i>
+        </a>
+      </div>
+
+      <!-- Bottom: Glass Calendar & Weather Widget -->
+      <div class="visual-bottom-cards">
+        <div class="floating-glass-calendar">
+          <div class="cal-header">
+            <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+          </div>
+          <div class="cal-dates">
+            <span>22</span><span>23</span><span>24</span><span class="cal-active">25</span><span>26</span><span>27</span><span>28</span>
+          </div>
+          <div class="glass-weather-stat">
+            <div class="glass-stat-text">
+              <span class="glass-label">Live Local Conditions</span>
+              <div class="glass-temp"><span data-wx="temp">--</span><sup>°C</sup> · <span data-wx="city">Detecting…</span></div>
+            </div>
+            <i class="bi bi-cloud-sun glass-icon" data-wx="icon"></i>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const toggleBtn = document.getElementById('togglePasswordBtn');
+  const pwdInput = document.getElementById('password');
+  const eyeIcon = document.getElementById('pwdEyeIcon');
+
+  if (toggleBtn && pwdInput && eyeIcon) {
+    toggleBtn.addEventListener('click', function() {
+      if (pwdInput.type === 'password') {
+        pwdInput.type = 'text';
+        eyeIcon.className = 'bi bi-eye-slash';
+      } else {
+        pwdInput.type = 'password';
+        eyeIcon.className = 'bi bi-eye';
+      }
+    });
+  }
+});
+</script>
+{% endblock %}

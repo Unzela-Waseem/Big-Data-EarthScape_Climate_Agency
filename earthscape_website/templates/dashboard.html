@@ -1,0 +1,339 @@
+{% extends 'base.html' %}
+{% block title %}Climate overview — EarthScape{% endblock %}
+{% block crumb %}Overview{% endblock %}
+
+{% block content %}
+<!-- ============================================================
+     1. HERO SECTION: DYNAMIC WEATHER SCENERY & LIVE TELEMETRY
+     (Changes image dynamically by weather: Sun, Rain, Storm, Snow, Night)
+     ============================================================ -->
+<section class="dash-skyview-hero mb-4">
+  <img id="heroWeatherScenery" src="{{ url_for('static', filename='img/weather_clear.jpg') }}" alt="Atmospheric Weather Scenery" class="hero-weather-scenery-img">
+  <div class="hero-scenery-overlay"></div>
+
+  <div class="hero-skyview-content">
+    <div class="hero-skyview-left">
+      <div class="hero-weather-badge">
+        <span class="live-dot-pulse"></span>
+        <span>TODAY'S WEATHER &amp; CLIMATE</span>
+      </div>
+      <h1 class="hero-skyview-title">Discover the Weather Around You</h1>
+      <p class="hero-skyview-subtitle">Accurate forecasts, planetary signals, and real-time atmospheric intelligence.</p>
+
+      <!-- Dynamic Weather / Season Preview Switcher (Sun, Rain, Storm, Snow, Cloud, Night) -->
+      <div class="hero-weather-modes">
+        <span class="weather-modes-label">Atmosphere Mode:</span>
+        <div class="weather-modes-pills">
+          <button type="button" class="weather-preview-pill active" data-weather-mode="clear" onclick="setWeatherMode('clear')" title="Sunny / Summer Daylight">
+            <i class="bi bi-sun-fill text-warning"></i> Sunny
+          </button>
+          <button type="button" class="weather-preview-pill" data-weather-mode="rain" onclick="setWeatherMode('rain')" title="Rainy Atmosphere">
+            <i class="bi bi-cloud-rain-heavy-fill text-info"></i> Rain
+          </button>
+          <button type="button" class="weather-preview-pill" data-weather-mode="storm" onclick="setWeatherMode('storm')" title="Thunderstorm Front">
+            <i class="bi bi-cloud-lightning-rain-fill text-primary"></i> Storm
+          </button>
+          <button type="button" class="weather-preview-pill" data-weather-mode="snow" onclick="setWeatherMode('snow')" title="Winter Snowfall">
+            <i class="bi bi-snow text-white"></i> Snow
+          </button>
+          <button type="button" class="weather-preview-pill" data-weather-mode="cloud" onclick="setWeatherMode('cloud')" title="Cloudy / Overcast">
+            <i class="bi bi-cloud-fill text-light"></i> Cloud
+          </button>
+          <button type="button" class="weather-preview-pill" data-weather-mode="night" onclick="setWeatherMode('night')" title="Clear Starry Night">
+            <i class="bi bi-moon-stars-fill text-info"></i> Night
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="hero-skyview-right">
+      <div class="hero-city-tag">
+        <i class="bi bi-geo-alt-fill text-warning"></i>
+        <span data-wx="city">Karachi</span>, <span data-wx="country">Pakistan</span>
+      </div>
+      <div class="hero-big-temp-display">
+        <i class="bi bi-sun hero-temp-icon" data-wx="icon"></i>
+        <span class="hero-temp-num" data-wx="temp">--</span>
+        <span class="hero-temp-deg">°</span>
+      </div>
+      <div class="hero-condition-text" data-wx="label">Checking skies…</div>
+      <div class="hero-hl-details">
+        <span>H: <b data-wx="tmax">--</b>°</span>
+        <span>L: <b id="heroTempMin">--</b>°</span>
+        <span>Feels: <b data-wx="feels">--</b>°</span>
+      </div>
+      <div class="hero-season-pill mt-2" id="heroSeasonBadge">
+        <i class="bi bi-cloud-sun me-1"></i> Mode: <strong>Sunny &amp; Clear · Summer Sky</strong>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================
+     2. 7-DAY FORECAST CARDS STRIP (MATCHING REFERENCE IMAGE)
+     ============================================================ -->
+<section class="skyview-week-section mb-4">
+  <div class="week-strip-track" data-week>
+    <!-- Rendered dynamically by atmosphere.js into 7 cards matching reference image -->
+  </div>
+</section>
+
+<!-- ============================================================
+     3. 3-COLUMN MAIN GRID: TREND + DETAILS + QUOTE
+     ============================================================ -->
+<section class="skyview-main-grid mb-4">
+  <!-- Col 1: Temperature Trend Chart (Area line with Golden/Amber Glow) -->
+  <article class="card skyview-card skyview-card-trend">
+    <div class="card-body">
+      <div class="d-flex align-items-center justify-content-between mb-3">
+        <h3 class="skyview-card-title mb-0">
+          <i class="bi bi-thermometer-half text-warning me-2"></i> Temperature Trend
+        </h3>
+        <div class="trend-time-pills">
+          <button type="button" class="time-pill active">Today</button>
+          <button type="button" class="time-pill" onclick="window.location='#historyChartSection'">Climate</button>
+          <button type="button" class="time-pill" onclick="window.location='{{ url_for('forecast') }}'">Forecast</button>
+        </div>
+      </div>
+      <div class="skyview-canvas-wrap">
+        <canvas id="skyviewTrendCanvas" aria-label="Temperature trend chart"></canvas>
+      </div>
+    </div>
+  </article>
+
+  <!-- Col 2: Weather Details (6 List Items matching reference) -->
+  <article class="card skyview-card skyview-card-details">
+    <div class="card-body">
+      <h3 class="skyview-card-title mb-3">
+        <i class="bi bi-grid-fill text-info me-2"></i> Weather Details
+      </h3>
+      <div class="weather-details-list">
+        <div class="wx-detail-row">
+          <span class="wx-detail-label"><i class="bi bi-thermometer-sun text-warning me-2"></i> Feels Like</span>
+          <strong class="wx-detail-val"><span data-wx="feels">—</span>°C</strong>
+        </div>
+        <div class="wx-detail-row">
+          <span class="wx-detail-label"><i class="bi bi-droplet text-info me-2"></i> Humidity</span>
+          <strong class="wx-detail-val"><span data-wx="humidity">—</span>%</strong>
+        </div>
+        <div class="wx-detail-row">
+          <span class="wx-detail-label"><i class="bi bi-wind text-info me-2"></i> Wind Speed</span>
+          <strong class="wx-detail-val"><span data-wx="wind">—</span> km/h</strong>
+        </div>
+        <div class="wx-detail-row">
+          <span class="wx-detail-label"><i class="bi bi-globe-americas text-primary me-2"></i> Global Anomaly</span>
+          <strong class="wx-detail-val">{{ latest_anomaly }} °C</strong>
+        </div>
+        <div class="wx-detail-row">
+          <span class="wx-detail-label"><i class="bi bi-cloud-haze2 text-warning me-2"></i> Atmospheric CO₂</span>
+          <strong class="wx-detail-val">{{ latest_co2 }} ppm</strong>
+        </div>
+        <div class="wx-detail-row">
+          <span class="wx-detail-label"><i class="bi bi-sliders text-success me-2"></i> Alert Threshold</span>
+          <strong class="wx-detail-val">{{ '%.2f'|format(threshold) }} °C</strong>
+        </div>
+      </div>
+    </div>
+  </article>
+
+  <!-- Col 3: Inspirational Quote / Climate Scenery Card -->
+  <article class="card skyview-card skyview-card-quote">
+    <div class="card-body p-0 position-relative overflow-hidden h-100">
+      <img id="quoteSceneryImg" src="{{ url_for('static', filename='img/weather_clear.jpg') }}" alt="Scenery" class="quote-scenery-photo">
+      <div class="quote-scenery-overlay"></div>
+      <div class="quote-card-content">
+        <span class="quote-pill-eyebrow">GOOD WEATHER · GOOD MOOD</span>
+        <blockquote class="quote-main-text">“The best view comes after the storm.”</blockquote>
+        <span class="quote-sub-agency">EarthScape Climate Agency · Precision Planetary Analytics</span>
+      </div>
+      <div class="quote-expand-icon">
+        <i class="bi bi-arrows-fullscreen"></i>
+      </div>
+    </div>
+  </article>
+</section>
+
+<!-- ============================================================
+     4. POPULAR LOCATIONS STRIP (CIRCULAR THUMBNAILS MATCHING REFERENCE)
+     ============================================================ -->
+<section class="card skyview-card popular-cities-section mb-4">
+  <div class="card-body">
+    <div class="popular-cities-title mb-3">Popular Locations</div>
+    <div class="popular-cities-track">
+      <button type="button" class="popular-city-chip" onclick="useCity('karachi')">
+        <img src="{{ url_for('static', filename='img/city_karachi.jpg') }}" alt="Karachi" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">Karachi</span>
+          <span class="city-chip-temp" data-city-temp="karachi">--°</span>
+        </div>
+      </button>
+      <button type="button" class="popular-city-chip" onclick="useCity('dubai')">
+        <img src="{{ url_for('static', filename='img/city_dubai.jpg') }}" alt="Dubai" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">Dubai</span>
+          <span class="city-chip-temp" data-city-temp="dubai">--°</span>
+        </div>
+      </button>
+      <button type="button" class="popular-city-chip" onclick="useCity('london')">
+        <img src="{{ url_for('static', filename='img/city_london.jpg') }}" alt="London" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">London</span>
+          <span class="city-chip-temp" data-city-temp="london">--°</span>
+        </div>
+      </button>
+      <button type="button" class="popular-city-chip" onclick="useCity('new_york')">
+        <img src="{{ url_for('static', filename='img/city_new_york.jpg') }}" alt="New York" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">New York</span>
+          <span class="city-chip-temp" data-city-temp="new_york">--°</span>
+        </div>
+      </button>
+      <button type="button" class="popular-city-chip" onclick="useCity('tokyo')">
+        <img src="{{ url_for('static', filename='img/city_tokyo.jpg') }}" alt="Tokyo" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">Tokyo</span>
+          <span class="city-chip-temp" data-city-temp="tokyo">--°</span>
+        </div>
+      </button>
+      <button type="button" class="popular-city-chip" onclick="useCity('paris')">
+        <img src="{{ url_for('static', filename='img/city_paris.jpg') }}" alt="Paris" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">Paris</span>
+          <span class="city-chip-temp" data-city-temp="paris">--°</span>
+        </div>
+      </button>
+      <button type="button" class="popular-city-chip" onclick="useCity('sydney')">
+        <img src="{{ url_for('static', filename='img/city_sydney.jpg') }}" alt="Sydney" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">Sydney</span>
+          <span class="city-chip-temp" data-city-temp="sydney">--°</span>
+        </div>
+      </button>
+      <button type="button" class="popular-city-chip" onclick="useCity('mumbai')">
+        <img src="{{ url_for('static', filename='img/city_mumbai.jpg') }}" alt="Mumbai" class="city-thumb-img">
+        <div class="city-chip-info">
+          <span class="city-chip-name">Mumbai</span>
+          <span class="city-chip-temp" data-city-temp="mumbai">--°</span>
+        </div>
+      </button>
+    </div>
+  </div>
+</section>
+
+<!-- ============================================================
+     5. CLIMATE INTELLIGENCE & ANALYTICS (BACKEND FULLY PRESERVED)
+     ============================================================ -->
+<div class="page-heading mt-5" id="historyChartSection">
+  <div>
+    <h2>Climate Intelligence &amp; Analytics</h2>
+    <p>Historical GISTEMP anomaly and NOAA Mauna Loa records</p>
+  </div>
+  <div class="d-flex align-items-center gap-2">
+    <span class="hero-stat"><i class="bi bi-calendar3"></i> 1880–2026</span>
+    <span class="hero-stat"><i class="bi bi-graph-up"></i> Next Month Forecast: {{ next_forecast.get('forecast','—') }} °C</span>
+  </div>
+</div>
+
+<!-- Historical Filters -->
+<div class="d-flex align-items-center justify-content-between flex-wrap gap-2 mb-3">
+  <div>
+    <h3 class="h5 mb-1">Historical Climate Patterns</h3>
+    <p class="chart-subtitle mb-0">Temperature anomalies and atmospheric CO₂, labelled in their source units.</p>
+  </div>
+  <div class="d-flex gap-2">
+    <select id="startYear" class="form-select form-select-sm" aria-label="Start year">
+      <option value="1880">1880</option>
+      {% for y in years %}{% if y > 1880 %}<option value="{{ y }}">{{ y }}</option>{% endif %}{% endfor %}
+    </select>
+    <select id="endYear" class="form-select form-select-sm" aria-label="End year">
+      {% for y in years|reverse %}<option value="{{ y }}" {% if y == 2026 %}selected{% endif %}>{{ y }}</option>{% endfor %}
+    </select>
+    <select id="chartTypeToggle" class="form-select form-select-sm" aria-label="Temperature chart type">
+      <option value="line">Line</option>
+      <option value="bar">Bar</option>
+    </select>
+    <button class="btn btn-sm btn-forest" id="btnApplyFilter" type="button">Apply</button>
+  </div>
+</div>
+
+<!-- Charts Grid -->
+<div class="row g-3 mb-3">
+  <div class="col-xl-8">
+    <article class="card chart-card">
+      <div class="card-body">
+        <h3 class="chart-title">Global temperature anomaly</h3>
+        <p class="chart-subtitle">Monthly values · °C from the 1951–1980 baseline · red points are residual anomalies</p>
+        <div class="chart-wrap"><canvas id="historyChart" aria-label="Historical temperature anomaly chart"></canvas></div>
+      </div>
+    </article>
+  </div>
+  <div class="col-xl-4">
+    <article class="card chart-card">
+      <div class="card-body">
+        <h3 class="chart-title">Atmospheric CO₂</h3>
+        <p class="chart-subtitle">Monthly NOAA Mauna Loa concentration · ppm</p>
+        <div class="chart-wrap"><canvas id="co2Chart" aria-label="Monthly CO2 chart"></canvas></div>
+      </div>
+    </article>
+  </div>
+</div>
+
+<div class="row g-3 mb-3">
+  <div class="col-xl-6">
+    <article class="card chart-card">
+      <div class="card-body">
+        <h3 class="chart-title">Temperature and CO₂ together</h3>
+        <p class="chart-subtitle">Two scales shown separately for a clear comparison.</p>
+        <div class="chart-wrap"><canvas id="tempCo2Chart" aria-label="Temperature and CO2 comparison"></canvas></div>
+      </div>
+    </article>
+  </div>
+  <div class="col-xl-6">
+    <article class="card chart-card">
+      <div class="card-body">
+        <h3 class="chart-title">12-month forecast</h3>
+        <p class="chart-subtitle">Forecast, uncertainty interval and current threshold · °C anomaly</p>
+        <div class="chart-wrap"><canvas id="forecastChart" aria-label="12 month forecast"></canvas></div>
+      </div>
+    </article>
+  </div>
+</div>
+
+<div class="row g-3">
+  <div class="col-xl-7">
+    <article class="card chart-card">
+      <div class="card-body">
+        <h3 class="chart-title">Annual greenhouse-gas emissions</h3>
+        <p class="chart-subtitle">World series · units as supplied in the cleaned OWID table</p>
+        <div class="chart-wrap"><canvas id="ghgChart" aria-label="Annual greenhouse gas emissions"></canvas></div>
+      </div>
+    </article>
+  </div>
+  <div class="col-xl-5">
+    <article class="card h-100">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-start mb-2">
+          <div>
+            <h3 class="chart-title">Latest forecast alerts</h3>
+            <p class="chart-subtitle">{{ alert_counts.CRITICAL }} critical · {{ alert_counts.WARNING }} warning · {{ alert_counts.OK }} OK</p>
+          </div>
+          <a href="{{ url_for('alerts_page') }}" class="small">View all <i class="bi bi-arrow-right"></i></a>
+        </div>
+        {% for a in recent_alerts %}
+          <div class="alert-row">
+            <span>
+              <strong>{{ a.month|default('')|string|truncate(7, True, '') }}</strong>
+              <small class="d-block text-muted">{{ a.forecast_value }} °C · threshold {{ a.threshold_used }}</small>
+            </span>
+            <span class="status-pill {{ a.level|lower }}">{{ a.level }}</span>
+          </div>
+        {% else %}
+          <div class="empty-state">No forecast alerts yet. Load the cleaned datasets to get started.</div>
+        {% endfor %}
+      </div>
+    </article>
+  </div>
+</div>
+
+<script>window.EARTHSCAPE_GHG={{ ghg_records|tojson }};</script>
+{% endblock %}
