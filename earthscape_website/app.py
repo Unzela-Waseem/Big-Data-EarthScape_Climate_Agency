@@ -286,9 +286,13 @@ def login():
         pw_hash = user.get("password_hash") if user else None
         is_active = user.get("is_active", False) if user else False
         if user and is_active and pw_hash and check_password_hash(pw_hash, password):
+            role = (user.get("role") or "").strip().lower()
+            if role not in {"admin", "analyst"}:
+                flash("Account disabled, contact Admin", "danger")
+                return render_template("login.html")
             session["user_id"] = str(user["_id"])
             session["username"] = user["username"]
-            session["role"] = user.get("role", "analyst")
+            session["role"] = role
             _audit(db, "login", username)
             flash(f"Welcome back, {username}!", "success")
             return redirect(url_for("dashboard"))
@@ -1665,7 +1669,7 @@ def create_user():
     role = request.form.get("role", "analyst").strip().lower()
     full_name = request.form.get("full_name", "").strip()[:120]
     email = request.form.get("email", "").strip()[:254]
-    if not username or role not in {"admin", "analyst", "viewer"}:
+    if not username or role not in {"admin", "analyst"}:
         flash("Enter a username and choose a valid role.", "danger")
     elif len(password) < 12:
         flash("Use a password with at least 12 characters.", "danger")
@@ -1694,8 +1698,8 @@ def change_role(user_id):
         new_role = request.form.get("role", "analyst").strip().lower()
         if not ObjectId.is_valid(user_id):
             abort(404)
-        if new_role not in {"admin", "analyst", "viewer"}:
-            flash("Role must be Admin, Analyst, or Viewer.", "danger")
+        if new_role not in {"admin", "analyst"}:
+            flash("Role must be Admin or Analyst.", "danger")
         elif user_id == session.get("user_id") and new_role != "admin":
             flash("You cannot remove your own Admin role.", "danger")
         else:
