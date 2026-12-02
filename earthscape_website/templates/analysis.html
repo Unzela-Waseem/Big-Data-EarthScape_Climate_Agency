@@ -24,6 +24,158 @@
   <div class="col-xl-6"><article class="card h-100"><div class="card-body"><h2 class="h5">ENSO / ONI insight</h2>{% if enso_summary %}<div class="kpi-value">{{ enso_summary.latest_oni }}</div><div class="kpi-note">Latest loaded ONI value</div><div class="row g-2 mt-3"><div class="col-6"><div class="kpi-card"><div class="kpi-note">El Niño months (recent 5y)</div><div class="kpi-value">{{ enso_summary.el_nino_months }}</div></div></div><div class="col-6"><div class="kpi-card"><div class="kpi-note">La Niña months (recent 5y)</div><div class="kpi-value">{{ enso_summary.la_nina_months }}</div></div></div></div>{% else %}<p class="text-muted">ONI values are not loaded yet.</p>{% endif %}<p class="mt-3 mb-0">The champion feature set C_B+ENSO uses ONI lags of 3, 4 and 6 months plus ONI change. These lagged inputs avoid using future information.</p></div></article></div>
   <div class="col-xl-6"><article class="card h-100"><div class="card-body"><h2 class="h5">Regional warming and Arctic ice</h2><div class="row g-3"><div class="col-6"><div class="kpi-card"><div class="kpi-note">Arctic warming</div><div class="kpi-value">{{ arctic_summary.arctic_rate }}</div><div class="kpi-note">°C / decade</div></div></div><div class="col-6"><div class="kpi-card"><div class="kpi-note">Tropics warming</div><div class="kpi-value">{{ arctic_summary.tropics_rate }}</div><div class="kpi-note">°C / decade</div></div></div><div class="col-12"><div class="chart-wrap"><canvas id="arcticIceChart" aria-label="Monthly Arctic sea ice extent"></canvas></div></div><div class="col-12"><div class="p-3 rounded-3" style="background:var(--sky)"><strong>Arctic sea-ice impact model</strong><span class="float-end">Horizon-1 skill +{{ arctic_summary.sea_ice_skill }}</span></div></div></div><p class="text-muted small mt-3 mb-0">Regional rates and impact-model skill are notebook results. The chart displays NSIDC monthly extent in million km².</p></div></article></div>
   <div class="col-12"><article class="card"><div class="card-body"><h2 class="h5">World greenhouse-gas trend</h2>{% if ghg_summary.last_total %}<p class="mb-0">World total GHG records span {{ ghg_summary.first_year }}–{{ ghg_summary.last_year }}. First loaded value: {{ ghg_summary.first_total }}; latest: {{ ghg_summary.last_total }}. Values retain OWID source units.</p>{% else %}<p class="text-muted mb-0">OWID annual GHG records are not loaded yet.</p>{% endif %}</div></article></div>
+
+  <div class="col-12" id="city-analysis">
+    <article class="card">
+      <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h2 class="h5 mb-1">City Analysis (Uploaded Datasets)</h2>
+            <div class="small text-muted">City-wise temperature, rainfall, humidity, comparison, and report exports from uploaded <code>climate_data</code>.</div>
+          </div>
+          {% if city_analysis.has_data and city_analysis.summary %}
+          <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-sm btn-outline-info" href="{{ url_for('export_analysis_csv', city=city_analysis.selected_city, start_date=city_analysis.start_date, end_date=city_analysis.end_date) }}">
+              <i class="bi bi-filetype-csv me-1"></i>Download CSV
+            </a>
+            <a class="btn btn-sm btn-outline-success" href="{{ url_for('export_analysis_excel', city=city_analysis.selected_city, start_date=city_analysis.start_date, end_date=city_analysis.end_date) }}">
+              <i class="bi bi-file-earmark-excel me-1"></i>Download Excel
+            </a>
+            <a class="btn btn-sm btn-outline-warning" href="{{ url_for('export_analysis_pdf', city=city_analysis.selected_city, start_date=city_analysis.start_date, end_date=city_analysis.end_date) }}">
+              <i class="bi bi-file-earmark-pdf me-1"></i>Download PDF
+            </a>
+          </div>
+          {% endif %}
+        </div>
+
+        {% if not city_analysis.has_data %}
+        <div class="alert alert-info mb-0 d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <span>Pehle dataset upload karein.</span>
+          {% if session.get('role') in ['admin', 'analyst'] %}
+          <a href="{{ url_for('upload') }}" class="btn btn-sm btn-forest">Upload Dataset</a>
+          {% endif %}
+        </div>
+        {% else %}
+        <form method="get" action="{{ url_for('analysis') }}#city-analysis" class="row g-2 align-items-end mb-4">
+          <div class="col-md-4">
+            <label class="form-label" for="citySelect">City</label>
+            <select class="form-select" id="citySelect" name="city">
+              {% for c in city_analysis.cities %}
+              <option value="{{ c }}" {% if c == city_analysis.selected_city %}selected{% endif %}>{{ c }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="col-md-3">
+            <label class="form-label" for="startDate">Start Date</label>
+            <input class="form-control" id="startDate" type="date" name="start_date" value="{{ city_analysis.start_date }}">
+          </div>
+          <div class="col-md-3">
+            <label class="form-label" for="endDate">End Date</label>
+            <input class="form-control" id="endDate" type="date" name="end_date" value="{{ city_analysis.end_date }}">
+          </div>
+          <div class="col-md-2">
+            <button class="btn btn-forest w-100" type="submit">Apply</button>
+          </div>
+        </form>
+
+        {% if city_analysis.summary %}
+        <div class="row g-3 mb-4">
+          <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Average Temp</div><div class="kpi-value">{{ city_analysis.summary.avg_temp }} °C</div><div class="kpi-note">{{ city_analysis.selected_city }}</div></div></div>
+          <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Maximum Temp</div><div class="kpi-value">{{ city_analysis.summary.max_temp }} °C</div><div class="kpi-note">Peak</div></div></div>
+          <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Minimum Temp</div><div class="kpi-value">{{ city_analysis.summary.min_temp }} °C</div><div class="kpi-note">Lowest</div></div></div>
+          <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Total Rainfall</div><div class="kpi-value">{{ city_analysis.summary.total_rainfall }} mm</div><div class="kpi-note">{{ city_analysis.summary.record_count }} records</div></div></div>
+          <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Average Humidity</div><div class="kpi-value">{{ city_analysis.summary.avg_humidity }} %</div><div class="kpi-note">{{ city_analysis.effective_start }} → {{ city_analysis.effective_end }}</div></div></div>
+        </div>
+
+        <div class="row g-3 mb-4">
+          <div class="col-xl-6">
+            <div class="kpi-card h-100">
+              <div class="kpi-note mb-2">Temperature Trend — {{ city_analysis.selected_city }} (°C)</div>
+              <div class="chart-wrap"><canvas id="cityTempChart" aria-label="City temperature chart"></canvas></div>
+            </div>
+          </div>
+          <div class="col-xl-6">
+            <div class="kpi-card h-100">
+              <div class="kpi-note mb-2">Rainfall — {{ city_analysis.selected_city }} (mm)</div>
+              <div class="chart-wrap"><canvas id="cityRainChart" aria-label="City rainfall chart"></canvas></div>
+            </div>
+          </div>
+        </div>
+
+        {% if city_analysis.anomalies %}
+        <div class="alert alert-warning mb-4">
+          <strong>Detected Anomalies (&gt;10°C from {{ city_analysis.selected_city }} average {{ city_analysis.baseline_avg }}°C):</strong>
+          <ul class="mb-0 mt-1">
+            {% for a in city_analysis.anomalies %}
+            <li><strong>Unusual Record:</strong> {{ a.date }} — {{ a.temperature }} °C ({{ a.diff_from_avg }} °C away from city average)</li>
+            {% endfor %}
+          </ul>
+        </div>
+        {% endif %}
+        {% else %}
+        <div class="alert alert-warning mb-4">No records found for {{ city_analysis.selected_city }} in the selected date range.</div>
+        {% endif %}
+
+        <h3 class="h6 mb-2">City Comparison</h3>
+        <div class="table-responsive">
+          <table class="table mb-0">
+            <thead>
+              <tr>
+                <th>City</th>
+                <th>Average Temp (°C)</th>
+                <th>Max Temp (°C)</th>
+                <th>Min Temp (°C)</th>
+                <th>Total Rainfall (mm)</th>
+                <th>Avg Humidity (%)</th>
+                <th>Records</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for row in city_analysis.comparison %}
+              <tr {% if row.city == city_analysis.selected_city %}class="table-active"{% endif %}>
+                <td class="fw-semibold">{{ row.city }}</td>
+                <td>{{ row.avg_temp }}</td>
+                <td>{{ row.max_temp }}</td>
+                <td>{{ row.min_temp }}</td>
+                <td>{{ row.total_rainfall }}</td>
+                <td>{{ row.avg_humidity }}</td>
+                <td>{{ row.count }}</td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% endif %}
+      </div>
+    </article>
+  </div>
 </div>
 {% endblock %}
-{% block scripts %}<script>window.EARTHSCAPE_ARCTIC={{ arctic_records|tojson }};</script>{% endblock %}
+{% block scripts %}
+<script>
+window.EARTHSCAPE_ARCTIC={{ arctic_records|tojson }};
+window.EARTHSCAPE_CITY_CHART={{ (city_analysis.chart if city_analysis.has_data and city_analysis.summary else {'dates':[],'temperatures':[],'rainfall':[]})|tojson }};
+document.addEventListener('DOMContentLoaded', () => {
+  const c = window.EARTHSCAPE_CITY_CHART || {};
+  if ((c.dates || []).length && typeof lineChart === 'function') {
+    lineChart('cityTempChart', 'city-temp', c.dates, [{
+      label: 'Temperature (°C)',
+      data: c.temperatures,
+      borderColor: ES.forest,
+      backgroundColor: 'rgba(92,200,255,.14)',
+      fill: true,
+      tension: .25,
+      pointRadius: 3,
+      borderWidth: 2
+    }], { unit: '°C' });
+    lineChart('cityRainChart', 'city-rain', c.dates, [{
+      label: 'Rainfall (mm)',
+      data: c.rainfall,
+      backgroundColor: 'rgba(56,217,169,.65)',
+      borderColor: ES.pine,
+      borderRadius: 4
+    }], { type: 'bar', unit: 'mm' });
+  }
+});
+</script>
+{% endblock %}

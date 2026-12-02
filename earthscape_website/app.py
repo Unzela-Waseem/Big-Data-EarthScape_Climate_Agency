@@ -3,6 +3,7 @@ EarthScape Climate Agency — Main Flask Application
 All routes, authentication, prediction logic, and admin features.
 """
 
+import csv
 import io
 import json
 import math
@@ -22,12 +23,14 @@ import pandas as pd
 from bson import ObjectId
 from flask import (
     Flask,
+    Response,
     abort,
     flash,
     jsonify,
     redirect,
     render_template,
     request,
+    send_file,
     session,
     url_for,
 )
@@ -521,6 +524,11 @@ def analysis():
         "sources": "NASA GISS, NOAA CO2, OWID GHG, CPC ONI",
     }
 
+    selected_city = request.args.get("city", "").strip()
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+    city_analysis = _get_city_analysis_data(db, selected_city, start_date, end_date)
+
     return render_template(
         "analysis.html",
         correlation=corr,
@@ -532,6 +540,294 @@ def analysis():
         anomalies=anomalies,
         spark_summary=spark_summary,
         results=results,
+        city_analysis=city_analysis,
+    )
+
+
+def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
+    """Build city-wise statistics, chart series, comparison table, and anomaly flags from uploaded climate_data."""
+    cities = sorted(c for c in db.climate_data.distinct("city") if c)
+    if not cities:
+        return {"has_data": False, "cities": []}
+
+    city = selected_city if selected_city in cities else cities[0]
+
+    # City-wide average temperature (used for the >10 C anomaly rule and comparison table)
+    comparison_pipeline = [
+        {
+            "$group": {
+                "_id": "$city",
+                "avg_temp": {"$avg": "$temperature"},
+                "max_temp": {"$max": "$temperature"},
+                "min_temp": {"$min": "$temperature"},
+                "total_rainfall": {"$sum": "$rainfall"},
+                "avg_humidity": {"$avg": "$humidity"},
+                "count": {"$sum": 1},
+            }
+        },
+        {"$sort": {"_id": 1}},
+    ]
+    comparison = []
+    city_overall_avg = None
+    for item in db.climate_data.aggregate(comparison_pipeline):
+        avg_t = round(float(item["avg_temp"]), 2)
+        if item["_id"] == city:
+            city_overall_avg = avg_t
+        comparison.append({
+            "city": item["_id"],
+            "avg_temp": avg_t,
+            "max_temp": round(float(item["max_temp"]), 2),
+            "min_temp": round(float(item["min_temp"]), 2),
+            "total_rainfall": round(float(item["total_rainfall"]), 2),
+            "avg_humidity": round(float(item["avg_humidity"]), 2),
+            "count": int(item["count"]),
+        })
+
+    query = {"city": city}
+    date_filter = {}
+    if start_date:
+        date_filter["$gte"] = start_date
+    if end_date:
+        date_filter["$lte"] = end_date
+    if date_filter:
+        query["date"] = date_filter
+
+    raw_rows = list(db.climate_data.find(query, {"_id": 0}).sort("date", 1))
+    if not raw_rows:
+        return {
+            "has_data": True,
+            "cities": cities,
+            "selected_city": city,
+            "start_date": start_date,
+            "end_date": end_date,
+            "effective_start": start_date or "—",
+            "effective_end": end_date or "—",
+            "summary": None,
+            "rows": [],
+            "anomalies": [],
+            "comparison": comparison,
+            "chart": {"dates": [], "temperatures": [], "rainfall": []},
+        }
+
+    temps = [float(r["temperature"]) for r in raw_rows]
+    hums = [float(r["humidity"]) for r in raw_rows]
+    rains = [float(r["rainfall"]) for r in raw_rows]
+
+    avg_temp = round(sum(temps) / len(temps), 2)
+    baseline_avg = city_overall_avg if city_overall_avg is not None else avg_temp
+    summary = {
+        "avg_temp": avg_temp,
+        "max_temp": round(max(temps), 2),
+        "min_temp": round(min(temps), 2),
+        "total_rainfall": round(sum(rains), 2),
+        "avg_humidity": round(sum(hums) / len(hums), 2),
+        "record_count": len(raw_rows),
+    }
+
+    annotated_rows = []
+    anomalies = []
+    for r in raw_rows:
+        temp_val = float(r["temperature"])
+        diff = abs(temp_val - baseline_avg)
+        is_unusual = diff > 10.0
+        row_item = {
+            "date": r["date"],
+            "city": r["city"],
+            "temperature": round(temp_val, 2),
+            "humidity": round(float(r["humidity"]), 2),
+            "rainfall": round(float(r["rainfall"]), 2),
+            "diff_from_avg": round(diff, 2),
+            "is_unusual": is_unusual,
+            "status": "Unusual Record" if is_unusual else "Normal",
+        }
+        annotated_rows.append(row_item)
+        if is_unusual:
+            anomalies.append(row_item)
+
+    return {
+        "has_data": True,
+        "cities": cities,
+        "selected_city": city,
+        "start_date": start_date,
+        "end_date": end_date,
+        "effective_start": raw_rows[0]["date"],
+        "effective_end": raw_rows[-1]["date"],
+        "baseline_avg": baseline_avg,
+        "summary": summary,
+        "rows": annotated_rows,
+        "anomalies": anomalies,
+        "comparison": comparison,
+        "chart": {
+            "dates": [r["date"] for r in annotated_rows],
+            "temperatures": [r["temperature"] for r in annotated_rows],
+            "rainfall": [r["rainfall"] for r in annotated_rows],
+        },
+    }
+
+
+def _export_report_data():
+    db = _db_or_error()
+    if db is None:
+        return None, (render_template("error.html", message="Database connection failed, please try again later."), 500)
+    city = request.args.get("city", "").strip()
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+    data = _get_city_analysis_data(db, city, start_date, end_date)
+    if not data.get("has_data") or not data.get("summary"):
+        flash("No uploaded climate data available for the selected city/date range.", "warning")
+        return None, redirect(url_for("analysis"))
+    return data, None
+
+
+@app.route("/analysis/export/csv")
+@login_required
+def export_analysis_csv():
+    data, err_resp = _export_report_data()
+    if err_resp is not None:
+        return err_resp
+
+    s = data["summary"]
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["EarthScape Climate Agency - City Analysis Report"])
+    writer.writerow(["City", data["selected_city"]])
+    writer.writerow(["Date Range", f"{data['effective_start']} to {data['effective_end']}"])
+    writer.writerow(["Average Temperature (C)", s["avg_temp"]])
+    writer.writerow(["Maximum Temperature (C)", s["max_temp"]])
+    writer.writerow(["Minimum Temperature (C)", s["min_temp"]])
+    writer.writerow(["Average Humidity (%)", s["avg_humidity"]])
+    writer.writerow(["Total Rainfall (mm)", s["total_rainfall"]])
+    writer.writerow(["Detected Anomalies (>10 C from city avg)", len(data["anomalies"])])
+    writer.writerow([])
+    writer.writerow(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Status"])
+    for r in data["rows"]:
+        writer.writerow([r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"], r["status"]])
+
+    safe_city = secure_filename(data["selected_city"]) or "city"
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename={safe_city}_climate_report.csv"},
+    )
+
+
+@app.route("/analysis/export/excel")
+@login_required
+def export_analysis_excel():
+    data, err_resp = _export_report_data()
+    if err_resp is not None:
+        return err_resp
+
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws_sum = wb.active
+    ws_sum.title = "Summary"
+    s = data["summary"]
+    summary_rows = [
+        ("EarthScape Climate Agency - City Analysis Report", ""),
+        ("City", data["selected_city"]),
+        ("Date Range", f"{data['effective_start']} to {data['effective_end']}"),
+        ("Average Temperature (C)", s["avg_temp"]),
+        ("Maximum Temperature (C)", s["max_temp"]),
+        ("Minimum Temperature (C)", s["min_temp"]),
+        ("Average Humidity (%)", s["avg_humidity"]),
+        ("Total Rainfall (mm)", s["total_rainfall"]),
+        ("Detected Anomalies (>10 C from city avg)", len(data["anomalies"])),
+    ]
+    for row in summary_rows:
+        ws_sum.append(list(row))
+
+    ws_rows = wb.create_sheet(title="Records")
+    ws_rows.append(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Status"])
+    for r in data["rows"]:
+        ws_rows.append([r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"], r["status"]])
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    safe_city = secure_filename(data["selected_city"]) or "city"
+    return send_file(
+        out,
+        as_attachment=True,
+        download_name=f"{safe_city}_climate_report.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.route("/analysis/export/pdf")
+@login_required
+def export_analysis_pdf():
+    data, err_resp = _export_report_data()
+    if err_resp is not None:
+        return err_resp
+
+    from fpdf import FPDF
+
+    s = data["summary"]
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.cell(0, 10, "EarthScape Climate Agency - City Report", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 11)
+    pdf.cell(0, 7, f"City: {data['selected_city']}   |   Date Range: {data['effective_start']} to {data['effective_end']}", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "Summary Statistics", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 10)
+    metrics = [
+        f"Average Temperature: {s['avg_temp']} C",
+        f"Maximum Temperature: {s['max_temp']} C",
+        f"Minimum Temperature: {s['min_temp']} C",
+        f"Average Humidity: {s['avg_humidity']} %",
+        f"Total Rainfall: {s['total_rainfall']} mm",
+    ]
+    for line in metrics:
+        pdf.cell(0, 6, line, new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "Detected Anomalies (>10 C from city average)", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 10)
+    if data["anomalies"]:
+        for a in data["anomalies"]:
+            pdf.cell(
+                0,
+                6,
+                f"Unusual Record: {a['date']} | {a['city']} | {a['temperature']} C ({a['diff_from_avg']} C from avg {data['baseline_avg']} C)",
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+    else:
+        pdf.cell(0, 6, "No unusual records detected.", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "Observations", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 9)
+    col_widths = [32, 35, 30, 30, 30, 33]
+    headers = ["Date", "City", "Temp (C)", "Humidity (%)", "Rain (mm)", "Status"]
+    for w, h in zip(col_widths, headers):
+        pdf.cell(w, 7, h, border=1)
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 9)
+    for r in data["rows"]:
+        vals = [r["date"], r["city"], str(r["temperature"]), str(r["humidity"]), str(r["rainfall"]), r["status"]]
+        for w, v in zip(col_widths, vals):
+            pdf.cell(w, 6, v[:20], border=1)
+        pdf.ln()
+
+    pdf_bytes = bytes(pdf.output())
+    safe_city = secure_filename(data["selected_city"]) or "city"
+    return send_file(
+        io.BytesIO(pdf_bytes),
+        as_attachment=True,
+        download_name=f"{safe_city}_climate_report.pdf",
+        mimetype="application/pdf",
     )
 
 
