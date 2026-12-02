@@ -3,11 +3,15 @@ EarthScape Climate Agency — Main Flask Application
 All routes, authentication, prediction logic, and admin features.
 """
 
+import io
+import json
 import math
 import os
 import copy
+import tempfile
 import threading
 import time
+import uuid
 import warnings
 from datetime import datetime, timezone
 from functools import wraps
@@ -29,6 +33,7 @@ from flask import (
 )
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 from alerts import classify, regenerate_alerts
 from config import Config
@@ -767,10 +772,345 @@ def _build_features(db, horizon):
     return row[expected_cols], target_date, float(base.loc[feature_date])
 
 
+_REQUIRED_UPLOAD_COLS = ("date", "city", "temperature", "humidity", "rainfall")
+_OPTIONAL_UPLOAD_COLS = ("wind_speed", "air_quality", "co2")
+_UPLOAD_COL_LABELS = {
+    "date": "Date",
+    "city": "City",
+    "temperature": "Temperature",
+    "humidity": "Humidity",
+    "rainfall": "Rainfall",
+    "wind_speed": "Wind Speed",
+    "air_quality": "Air Quality",
+    "co2": "CO2",
+}
+
+
+def _normalize_col_name(col):
+    return str(col).strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _parse_optional_float(value):
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"nan", "none", "null", "na", "n/a"}:
+        return None
+    try:
+        num = float(text)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _parse_required_float(value):
+    num = _parse_optional_float(value)
+    return num
+
+
+def _pending_upload_path(token):
+    try:
+        safe_token = uuid.UUID(str(token)).hex
+    except (ValueError, TypeError):
+        return None
+    return os.path.join(tempfile.gettempdir(), f"earthscape_upload_{safe_token}.json")
+
+
+def _save_pending_upload(payload):
+    token = uuid.uuid4().hex
+    path = _pending_upload_path(token)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    return token
+
+
+def _load_pending_upload(token, remove=False):
+    path = _pending_upload_path(token)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        data = None
+    if remove:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return data
+
+
+def _parse_uploaded_dataset(file_storage, db):
+    """Validate and parse an uploaded CSV or JSON climate dataset."""
+    raw_name = file_storage.filename or ""
+    filename = secure_filename(raw_name)
+    if not filename:
+        return None, "Please choose a CSV or JSON file to upload."
+
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in {".csv", ".json"}:
+        return None, "Unsupported file format. Please upload a .csv or .json file."
+
+    raw_bytes = file_storage.read()
+    if not raw_bytes:
+        return None, "The uploaded file is empty."
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = raw_bytes.decode("latin-1")
+        except UnicodeDecodeError:
+            return None, "Unable to decode file text. Please save the file as UTF-8."
+
+    try:
+        if ext == ".csv":
+            df = pd.read_csv(io.StringIO(text))
+        else:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                for wrapper_key in ("data", "records", "rows"):
+                    if isinstance(parsed.get(wrapper_key), list):
+                        parsed = parsed[wrapper_key]
+                        break
+            if not isinstance(parsed, list) or not all(isinstance(item, dict) for item in parsed):
+                return None, "JSON file must contain a list of row objects."
+            df = pd.DataFrame(parsed)
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Could not parse {ext.upper()} file: {exc}"
+
+    if df.empty and len(df.columns) == 0:
+        return None, "The uploaded file contains no columns or data."
+
+    col_map = {}
+    for col in df.columns:
+        norm = _normalize_col_name(col)
+        if norm in _REQUIRED_UPLOAD_COLS or norm in _OPTIONAL_UPLOAD_COLS:
+            col_map.setdefault(norm, col)
+
+    missing_cols = [
+        _UPLOAD_COL_LABELS[col] for col in _REQUIRED_UPLOAD_COLS if col not in col_map
+    ]
+    if missing_cols:
+        return None, f"Missing required column(s): {', '.join(missing_cols)}. Nothing was saved."
+
+    if len(df) == 0:
+        return None, "The uploaded file has headers but no data rows."
+
+    existing_keys = {
+        (doc.get("date"), doc.get("city"))
+        for doc in db.climate_data.find({}, {"_id": 0, "date": 1, "city": 1})
+    }
+
+    seen_in_file = set()
+    valid_rows = []
+    sample_rows = []
+    skipped_rows = 0
+    duplicate_rows = 0
+    has_optional = {opt: (opt in col_map) for opt in _OPTIONAL_UPLOAD_COLS}
+
+    for _, raw_row in df.iterrows():
+        raw_date = raw_row[col_map["date"]]
+        raw_city = raw_row[col_map["city"]]
+
+        if pd.isna(raw_date) or pd.isna(raw_city):
+            skipped_rows += 1
+            continue
+
+        city_str = str(raw_city).strip()
+        if not city_str or city_str.lower() in {"nan", "none", "null"}:
+            skipped_rows += 1
+            continue
+
+        parsed_dt = pd.to_datetime(raw_date, errors="coerce")
+        if pd.isna(parsed_dt):
+            skipped_rows += 1
+            continue
+        date_str = parsed_dt.strftime("%Y-%m-%d")
+
+        temp_val = _parse_required_float(raw_row[col_map["temperature"]])
+        hum_val = _parse_required_float(raw_row[col_map["humidity"]])
+        rain_val = _parse_required_float(raw_row[col_map["rainfall"]])
+        if temp_val is None or hum_val is None or rain_val is None:
+            skipped_rows += 1
+            continue
+
+        row_doc = {
+            "date": date_str,
+            "city": city_str,
+            "temperature": temp_val,
+            "humidity": hum_val,
+            "rainfall": rain_val,
+            "wind_speed": _parse_optional_float(raw_row[col_map["wind_speed"]]) if has_optional["wind_speed"] else None,
+            "air_quality": _parse_optional_float(raw_row[col_map["air_quality"]]) if has_optional["air_quality"] else None,
+            "co2": _parse_optional_float(raw_row[col_map["co2"]]) if has_optional["co2"] else None,
+        }
+        if len(sample_rows) < 10:
+            sample_rows.append(row_doc)
+
+        key = (date_str, city_str)
+        if key in seen_in_file or key in existing_keys:
+            duplicate_rows += 1
+            continue
+
+        seen_in_file.add(key)
+        valid_rows.append(row_doc)
+
+    preview_rows = valid_rows[:10] if valid_rows else sample_rows[:10]
+    payload = {
+        "filename": filename,
+        "total_rows": int(len(df)),
+        "saved_rows": len(valid_rows),
+        "skipped_rows": skipped_rows,
+        "duplicate_rows": duplicate_rows,
+        "has_optional": has_optional,
+        "preview_rows": preview_rows,
+        "valid_rows": valid_rows,
+    }
+    return payload, None
+
+
 @app.route("/upload", methods=["GET", "POST"])
 @analyst_or_admin_required
 def upload():
-    return render_template("upload.html")
+    db = _db_or_error()
+    if db is None:
+        return render_template("error.html", message="Database connection failed, please try again later.")
+
+    if request.method == "POST":
+        file_storage = request.files.get("file")
+        if file_storage is None or not file_storage.filename:
+            flash("Please select a CSV or JSON file to upload.", "danger")
+            return redirect(url_for("upload"))
+
+        payload, error_msg = _parse_uploaded_dataset(file_storage, db)
+        if error_msg:
+            flash(error_msg, "danger")
+            return redirect(url_for("upload"))
+
+        old_token = session.pop("pending_upload_token", None)
+        if old_token:
+            _load_pending_upload(old_token, remove=True)
+
+        session["pending_upload_token"] = _save_pending_upload(payload)
+        return redirect(url_for("upload"))
+
+    pending_preview = None
+    token = session.get("pending_upload_token")
+    if token:
+        pending_data = _load_pending_upload(token, remove=False)
+        if pending_data is not None:
+            pending_preview = {
+                "filename": pending_data["filename"],
+                "total_rows": pending_data["total_rows"],
+                "saved_rows": pending_data["saved_rows"],
+                "skipped_rows": pending_data["skipped_rows"],
+                "duplicate_rows": pending_data["duplicate_rows"],
+                "has_optional": pending_data.get("has_optional", {}),
+                "preview_rows": pending_data.get("preview_rows", []),
+            }
+        else:
+            session.pop("pending_upload_token", None)
+
+    datasets = list(db.datasets.find().sort("uploaded_at", -1))
+    return render_template("upload.html", preview=pending_preview, datasets=datasets)
+
+
+@app.route("/upload/confirm", methods=["POST"])
+@analyst_or_admin_required
+def upload_confirm():
+    db = _db_or_error()
+    if db is None:
+        return render_template("error.html", message="Database connection failed, please try again later.")
+
+    token = session.pop("pending_upload_token", None)
+    payload = _load_pending_upload(token, remove=True) if token else None
+    if payload is None:
+        flash("No pending upload found to confirm. Please upload your file again.", "warning")
+        return redirect(url_for("upload"))
+
+    existing_keys = {
+        (doc.get("date"), doc.get("city"))
+        for doc in db.climate_data.find({}, {"_id": 0, "date": 1, "city": 1})
+    }
+
+    duplicate_count = payload.get("duplicate_rows", 0)
+    rows_to_insert = []
+    for row in payload.get("valid_rows", []):
+        key = (row["date"], row["city"])
+        if key in existing_keys:
+            duplicate_count += 1
+            continue
+        existing_keys.add(key)
+        rows_to_insert.append(row)
+
+    dataset_doc = {
+        "filename": payload["filename"],
+        "uploaded_by": session.get("username", "unknown"),
+        "uploaded_at": _now(),
+        "total_rows": payload["total_rows"],
+        "saved_rows": len(rows_to_insert),
+        "skipped_rows": payload["skipped_rows"],
+        "duplicate_rows": duplicate_count,
+    }
+    insert_res = db.datasets.insert_one(dataset_doc)
+    dataset_id = insert_res.inserted_id
+
+    if rows_to_insert:
+        docs_with_id = [{**row, "dataset_id": dataset_id} for row in rows_to_insert]
+        db.climate_data.insert_many(docs_with_id)
+
+    _audit(
+        db,
+        "dataset_upload",
+        detail=f"Uploaded {payload['filename']}: {len(rows_to_insert)} saved, {payload['skipped_rows']} skipped, {duplicate_count} duplicates.",
+    )
+    flash(
+        f"{len(rows_to_insert)} rows saved from {payload['filename']} "
+        f"({payload['skipped_rows']} skipped, {duplicate_count} duplicate(s) skipped).",
+        "success" if rows_to_insert else "info",
+    )
+    return redirect(url_for("upload"))
+
+
+@app.route("/upload/cancel", methods=["POST"])
+@analyst_or_admin_required
+def upload_cancel():
+    token = session.pop("pending_upload_token", None)
+    if token:
+        _load_pending_upload(token, remove=True)
+    flash("Pending upload cancelled.", "info")
+    return redirect(url_for("upload"))
+
+
+@app.route("/upload/<dataset_id>/delete", methods=["POST"])
+@analyst_or_admin_required
+def delete_dataset(dataset_id):
+    db = _db_or_error()
+    if db is None:
+        return render_template("error.html", message="Database connection failed, please try again later.")
+
+    if not ObjectId.is_valid(dataset_id):
+        abort(404)
+
+    oid = ObjectId(dataset_id)
+    dataset = db.datasets.find_one({"_id": oid})
+    if dataset is None:
+        abort(404)
+
+    if session.get("role") != "admin" and dataset.get("uploaded_by") != session.get("username"):
+        abort(403)
+
+    deleted_rows = db.climate_data.delete_many({"dataset_id": oid}).deleted_count
+    db.datasets.delete_one({"_id": oid})
+    _audit(
+        db,
+        "dataset_delete",
+        detail=f"Deleted dataset {dataset.get('filename', dataset_id)} ({deleted_rows} climate_data rows).",
+    )
+    flash(f"Deleted dataset '{dataset.get('filename', '')}' and {deleted_rows} climate data row(s).", "success")
+    return redirect(url_for("upload"))
 
 
 @app.route("/predict", methods=["GET", "POST"])
