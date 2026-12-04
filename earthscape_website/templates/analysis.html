@@ -85,6 +85,8 @@
           <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Minimum Temp</div><div class="kpi-value">{{ city_analysis.summary.min_temp }} °C</div><div class="kpi-note">Lowest</div></div></div>
           <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Total Rainfall</div><div class="kpi-value">{{ city_analysis.summary.total_rainfall }} mm</div><div class="kpi-note">{{ city_analysis.summary.record_count }} records</div></div></div>
           <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Average Humidity</div><div class="kpi-value">{{ city_analysis.summary.avg_humidity }} %</div><div class="kpi-note">{{ city_analysis.effective_start }} → {{ city_analysis.effective_end }}</div></div></div>
+          <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Average Wind Speed</div><div class="kpi-value">{{ city_analysis.summary.avg_wind_speed if city_analysis.summary.avg_wind_speed is not none else '—' }}</div><div class="kpi-note">Uploaded data only</div></div></div>
+          <div class="col-6 col-xl"><div class="kpi-card"><div class="kpi-note">Average Air Quality</div><div class="kpi-value">{{ city_analysis.summary.avg_air_quality if city_analysis.summary.avg_air_quality is not none else '—' }}</div><div class="kpi-note">Uploaded data only</div></div></div>
         </div>
 
         <div class="row g-3 mb-4">
@@ -98,6 +100,18 @@
             <div class="kpi-card h-100">
               <div class="kpi-note mb-2">Rainfall — {{ city_analysis.selected_city }} (mm)</div>
               <div class="chart-wrap"><canvas id="cityRainChart" aria-label="City rainfall chart"></canvas></div>
+            </div>
+          </div>
+          <div class="col-xl-6">
+            <div class="kpi-card h-100">
+              <div class="kpi-note mb-2">Average Wind Speed per City</div>
+              <div class="chart-wrap"><canvas id="cityWindChart" aria-label="Average wind speed per city chart"></canvas></div>
+            </div>
+          </div>
+          <div class="col-xl-6">
+            <div class="kpi-card h-100">
+              <div class="kpi-note mb-2">Average Air Quality per City</div>
+              <div class="chart-wrap"><canvas id="cityAirChart" aria-label="Average air quality per city chart"></canvas></div>
             </div>
           </div>
         </div>
@@ -127,6 +141,8 @@
                 <th>Min Temp (°C)</th>
                 <th>Total Rainfall (mm)</th>
                 <th>Avg Humidity (%)</th>
+                <th>Avg Wind Speed</th>
+                <th>Avg Air Quality</th>
                 <th>Records</th>
               </tr>
             </thead>
@@ -139,6 +155,8 @@
                 <td>{{ row.min_temp }}</td>
                 <td>{{ row.total_rainfall }}</td>
                 <td>{{ row.avg_humidity }}</td>
+                <td>{{ row.avg_wind_speed if row.avg_wind_speed is not none else '—' }}</td>
+                <td>{{ row.avg_air_quality if row.avg_air_quality is not none else '—' }}</td>
                 <td>{{ row.count }}</td>
               </tr>
               {% endfor %}
@@ -155,8 +173,10 @@
 <script>
 window.EARTHSCAPE_ARCTIC={{ arctic_records|tojson }};
 window.EARTHSCAPE_CITY_CHART={{ (city_analysis.chart if city_analysis.has_data and city_analysis.summary else {'dates':[],'temperatures':[],'rainfall':[]})|tojson }};
+window.EARTHSCAPE_CITY_COMPARISON={{ (city_analysis.comparison_chart if city_analysis.has_data else {'cities':[],'wind_speeds':[],'air_qualities':[]})|tojson }};
 document.addEventListener('DOMContentLoaded', () => {
   const c = window.EARTHSCAPE_CITY_CHART || {};
+  const comparison = window.EARTHSCAPE_CITY_COMPARISON || {};
   if ((c.dates || []).length && typeof lineChart === 'function') {
     lineChart('cityTempChart', 'city-temp', c.dates, [{
       label: 'Temperature (°C)',
@@ -175,6 +195,22 @@ document.addEventListener('DOMContentLoaded', () => {
       borderColor: ES.pine,
       borderRadius: 4
     }], { type: 'bar', unit: 'mm' });
+  }
+  if ((comparison.cities || []).length && typeof lineChart === 'function') {
+    lineChart('cityWindChart', 'city-wind', comparison.cities, [{
+      label: 'Average Wind Speed',
+      data: comparison.wind_speeds,
+      backgroundColor: 'rgba(92,200,255,.65)',
+      borderColor: ES.forest,
+      borderRadius: 4
+    }], { type: 'bar', unit: '' });
+    lineChart('cityAirChart', 'city-air', comparison.cities, [{
+      label: 'Average Air Quality',
+      data: comparison.air_qualities,
+      backgroundColor: 'rgba(56,217,169,.65)',
+      borderColor: ES.pine,
+      borderRadius: 4
+    }], { type: 'bar', unit: '' });
   }
 });
 </script>

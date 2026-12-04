@@ -566,6 +566,8 @@ def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
                 "min_temp": {"$min": "$temperature"},
                 "total_rainfall": {"$sum": "$rainfall"},
                 "avg_humidity": {"$avg": "$humidity"},
+                "avg_wind_speed": {"$avg": "$wind_speed"},
+                "avg_air_quality": {"$avg": "$air_quality"},
                 "count": {"$sum": 1},
             }
         },
@@ -584,8 +586,16 @@ def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
             "min_temp": round(float(item["min_temp"]), 2),
             "total_rainfall": round(float(item["total_rainfall"]), 2),
             "avg_humidity": round(float(item["avg_humidity"]), 2),
+            "avg_wind_speed": _rounded_optional(item.get("avg_wind_speed")),
+            "avg_air_quality": _rounded_optional(item.get("avg_air_quality")),
             "count": int(item["count"]),
         })
+
+    comparison_chart = {
+        "cities": [row["city"] for row in comparison],
+        "wind_speeds": [row["avg_wind_speed"] for row in comparison],
+        "air_qualities": [row["avg_air_quality"] for row in comparison],
+    }
 
     query = {"city": city}
     date_filter = {}
@@ -610,12 +620,15 @@ def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
             "rows": [],
             "anomalies": [],
             "comparison": comparison,
+            "comparison_chart": comparison_chart,
             "chart": {"dates": [], "temperatures": [], "rainfall": []},
         }
 
     temps = [float(r["temperature"]) for r in raw_rows]
     hums = [float(r["humidity"]) for r in raw_rows]
     rains = [float(r["rainfall"]) for r in raw_rows]
+    winds = [float(r["wind_speed"]) for r in raw_rows if _numeric_optional(r.get("wind_speed")) is not None]
+    air_values = [float(r["air_quality"]) for r in raw_rows if _numeric_optional(r.get("air_quality")) is not None]
 
     avg_temp = round(sum(temps) / len(temps), 2)
     baseline_avg = city_overall_avg if city_overall_avg is not None else avg_temp
@@ -625,6 +638,8 @@ def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
         "min_temp": round(min(temps), 2),
         "total_rainfall": round(sum(rains), 2),
         "avg_humidity": round(sum(hums) / len(hums), 2),
+        "avg_wind_speed": _rounded_optional(sum(winds) / len(winds) if winds else None),
+        "avg_air_quality": _rounded_optional(sum(air_values) / len(air_values) if air_values else None),
         "record_count": len(raw_rows),
     }
 
@@ -640,6 +655,8 @@ def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
             "temperature": round(temp_val, 2),
             "humidity": round(float(r["humidity"]), 2),
             "rainfall": round(float(r["rainfall"]), 2),
+            "wind_speed": _rounded_optional(r.get("wind_speed")),
+            "air_quality": _rounded_optional(r.get("air_quality")),
             "diff_from_avg": round(diff, 2),
             "is_unusual": is_unusual,
             "status": "Unusual Record" if is_unusual else "Normal",
@@ -661,12 +678,34 @@ def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
         "rows": annotated_rows,
         "anomalies": anomalies,
         "comparison": comparison,
+        "comparison_chart": comparison_chart,
         "chart": {
             "dates": [r["date"] for r in annotated_rows],
             "temperatures": [r["temperature"] for r in annotated_rows],
             "rainfall": [r["rainfall"] for r in annotated_rows],
         },
     }
+
+
+def _numeric_optional(value):
+    """Return a finite optional measurement, preserving missing values as None."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _rounded_optional(value):
+    number = _numeric_optional(value)
+    return round(number, 2) if number is not None else None
+
+
+def _pdf_optional(value):
+    """Format optional values with a PDF-safe em dash for missing measurements."""
+    return str(value) if value is not None else chr(0x97)
 
 
 def _export_report_data():
@@ -700,12 +739,29 @@ def export_analysis_csv():
     writer.writerow(["Maximum Temperature (C)", s["max_temp"]])
     writer.writerow(["Minimum Temperature (C)", s["min_temp"]])
     writer.writerow(["Average Humidity (%)", s["avg_humidity"]])
+    writer.writerow(["Average Wind Speed", s["avg_wind_speed"] if s["avg_wind_speed"] is not None else "—"])
+    writer.writerow(["Average Air Quality", s["avg_air_quality"] if s["avg_air_quality"] is not None else "—"])
     writer.writerow(["Total Rainfall (mm)", s["total_rainfall"]])
     writer.writerow(["Detected Anomalies (>10 C from city avg)", len(data["anomalies"])])
     writer.writerow([])
-    writer.writerow(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Status"])
+    writer.writerow(["City Comparison"])
+    writer.writerow(["City", "Avg Temperature (C)", "Max Temperature (C)", "Min Temperature (C)", "Total Rainfall (mm)", "Avg Humidity (%)", "Avg Wind Speed", "Avg Air Quality", "Records"])
+    for row in data["comparison"]:
+        writer.writerow([
+            row["city"], row["avg_temp"], row["max_temp"], row["min_temp"],
+            row["total_rainfall"], row["avg_humidity"],
+            row["avg_wind_speed"] if row["avg_wind_speed"] is not None else "—",
+            row["avg_air_quality"] if row["avg_air_quality"] is not None else "—",
+            row["count"],
+        ])
+    writer.writerow([])
+    writer.writerow(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Wind Speed", "Air Quality", "Status"])
     for r in data["rows"]:
-        writer.writerow([r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"], r["status"]])
+        writer.writerow([
+            r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"],
+            r["wind_speed"] if r["wind_speed"] is not None else "—",
+            r["air_quality"] if r["air_quality"] is not None else "—", r["status"],
+        ])
 
     safe_city = secure_filename(data["selected_city"]) or "city"
     return Response(
@@ -736,16 +792,33 @@ def export_analysis_excel():
         ("Maximum Temperature (C)", s["max_temp"]),
         ("Minimum Temperature (C)", s["min_temp"]),
         ("Average Humidity (%)", s["avg_humidity"]),
+        ("Average Wind Speed", s["avg_wind_speed"] if s["avg_wind_speed"] is not None else "—"),
+        ("Average Air Quality", s["avg_air_quality"] if s["avg_air_quality"] is not None else "—"),
         ("Total Rainfall (mm)", s["total_rainfall"]),
         ("Detected Anomalies (>10 C from city avg)", len(data["anomalies"])),
     ]
     for row in summary_rows:
         ws_sum.append(list(row))
 
+    ws_comparison = wb.create_sheet(title="City Comparison")
+    ws_comparison.append(["City", "Avg Temperature (C)", "Max Temperature (C)", "Min Temperature (C)", "Total Rainfall (mm)", "Avg Humidity (%)", "Avg Wind Speed", "Avg Air Quality", "Records"])
+    for row in data["comparison"]:
+        ws_comparison.append([
+            row["city"], row["avg_temp"], row["max_temp"], row["min_temp"],
+            row["total_rainfall"], row["avg_humidity"],
+            row["avg_wind_speed"] if row["avg_wind_speed"] is not None else "—",
+            row["avg_air_quality"] if row["avg_air_quality"] is not None else "—",
+            row["count"],
+        ])
+
     ws_rows = wb.create_sheet(title="Records")
-    ws_rows.append(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Status"])
+    ws_rows.append(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Wind Speed", "Air Quality", "Status"])
     for r in data["rows"]:
-        ws_rows.append([r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"], r["status"]])
+        ws_rows.append([
+            r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"],
+            r["wind_speed"] if r["wind_speed"] is not None else "—",
+            r["air_quality"] if r["air_quality"] is not None else "—", r["status"],
+        ])
 
     out = io.BytesIO()
     wb.save(out)
@@ -787,10 +860,32 @@ def export_analysis_pdf():
         f"Maximum Temperature: {s['max_temp']} C",
         f"Minimum Temperature: {s['min_temp']} C",
         f"Average Humidity: {s['avg_humidity']} %",
+        f"Average Wind Speed: {_pdf_optional(s['avg_wind_speed'])}",
+        f"Average Air Quality: {_pdf_optional(s['avg_air_quality'])}",
         f"Total Rainfall: {s['total_rainfall']} mm",
     ]
     for line in metrics:
         pdf.cell(0, 6, line, new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "City Comparison", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 7)
+    comparison_widths = [23, 25, 22, 22, 22, 22, 22, 22, 10]
+    comparison_headers = ["City", "Avg Temp", "Max Temp", "Min Temp", "Rainfall", "Humidity", "Wind Speed", "Air Quality", "Records"]
+    for width, header in zip(comparison_widths, comparison_headers):
+        pdf.cell(width, 6, header, border=1)
+    pdf.ln()
+    pdf.set_font("Helvetica", "", 7)
+    for row in data["comparison"]:
+        values = [
+            row["city"], row["avg_temp"], row["max_temp"], row["min_temp"], row["total_rainfall"],
+            row["avg_humidity"], _pdf_optional(row["avg_wind_speed"]),
+            _pdf_optional(row["avg_air_quality"]), row["count"],
+        ]
+        for width, value in zip(comparison_widths, values):
+            pdf.cell(width, 6, str(value)[:15], border=1)
+        pdf.ln()
     pdf.ln(3)
 
     pdf.set_font("Helvetica", "B", 12)
@@ -812,15 +907,18 @@ def export_analysis_pdf():
     pdf.set_font("Helvetica", "B", 12)
     pdf.cell(0, 8, "Observations", new_x="LMARGIN", new_y="NEXT")
     pdf.set_font("Helvetica", "B", 9)
-    col_widths = [32, 35, 30, 30, 30, 33]
-    headers = ["Date", "City", "Temp (C)", "Humidity (%)", "Rain (mm)", "Status"]
+    col_widths = [23, 25, 22, 22, 22, 22, 22, 22]
+    headers = ["Date", "City", "Temp (C)", "Humidity (%)", "Rain (mm)", "Wind", "Air", "Status"]
     for w, h in zip(col_widths, headers):
         pdf.cell(w, 7, h, border=1)
     pdf.ln()
 
     pdf.set_font("Helvetica", "", 9)
     for r in data["rows"]:
-        vals = [r["date"], r["city"], str(r["temperature"]), str(r["humidity"]), str(r["rainfall"]), r["status"]]
+        vals = [
+            r["date"], r["city"], str(r["temperature"]), str(r["humidity"]), str(r["rainfall"]),
+            _pdf_optional(r["wind_speed"]), _pdf_optional(r["air_quality"]), r["status"],
+        ]
         for w, v in zip(col_widths, vals):
             pdf.cell(w, 6, v[:20], border=1)
         pdf.ln()
