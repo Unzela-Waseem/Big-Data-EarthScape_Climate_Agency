@@ -50,6 +50,7 @@ from model_loader import (
     METADATA,
     MODEL_READY,
     MODELS,
+    reload_models,
 )
 from live_weather import LOCATIONS, fetch_current_weather
 
@@ -82,6 +83,7 @@ _LIVE_WEATHER_CACHE = {}
 _LIVE_WEATHER_CACHE_LOCK = threading.RLock()
 _LIVE_WEATHER_CACHE_SECONDS = 25
 _APP_STARTED_MONOTONIC = time.monotonic()
+_RETRAIN_LOCK = threading.Lock()
 
 # ---------------------------------------------------------------------------
 # Teardown
@@ -1648,9 +1650,34 @@ def models_page():
 @admin_required
 def retrain():
     db = _db_or_error()
-    if db is not None:
-        _audit(db, "model_retrain_request", detail="Retrain request registered by Admin. Offline PySpark/Notebook pipeline triggered.")
-    flash("Retrain request logged in audit trail. Actual model training runs in the offline Jupyter notebook pipeline.", "info")
+    if db is None:
+        return render_template("error.html", message="Database connection failed, please try again later.")
+    if not _RETRAIN_LOCK.acquire(blocking=False):
+        flash("A model refresh is already running. Please wait for it to finish.", "warning")
+        return redirect(url_for("models_page"))
+    try:
+        # The refresh workflow is deliberately local and reproducible: it uses
+        # the cleaned CSVs and scikit-learn, with no Hadoop dependency.
+        from scripts.retrain_model import retrain_from_csv
+
+        result = retrain_from_csv()
+        reload_models()
+        # ``from model_loader import ...`` binds names at import time, so
+        # refresh the app's bindings after a successful atomic replacement.
+        global MODEL_READY, MODELS, COLS, HALF, HS, METADATA, META_READY
+        from model_loader import COLS as fresh_cols, HALF as fresh_half, HS as fresh_hs
+        from model_loader import METADATA as fresh_metadata, META_READY as fresh_meta_ready
+        from model_loader import MODEL_READY as fresh_model_ready, MODELS as fresh_models
+        MODEL_READY, MODELS, COLS, HALF, HS = fresh_model_ready, fresh_models, fresh_cols, fresh_half, fresh_hs
+        METADATA, META_READY = fresh_metadata, fresh_meta_ready
+        _audit(db, "model_retrain_complete", detail={"trained_until": result["trained_until"], "rows": result["rows"]})
+        flash(f"Model refreshed successfully through {result['trained_until']} using {sum(result['rows'].values())} training rows.", "success")
+    except Exception as exc:  # noqa: BLE001
+        app.logger.exception("Model refresh failed")
+        _audit(db, "model_retrain_failed", detail=type(exc).__name__)
+        flash("Model refresh failed; the previous model is still active. Check the server log for details.", "danger")
+    finally:
+        _RETRAIN_LOCK.release()
     return redirect(url_for("models_page"))
 
 

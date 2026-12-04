@@ -59,48 +59,53 @@ class CompatibleUnpickler(pickle.Unpickler):
                 return StubCyHalfSquaredError
         return super().find_class(module, name)
 
-# ---------------------------------------------------------------------------
-# Load pickle
-# ---------------------------------------------------------------------------
-try:
-    with open(_PKL_PATH, "rb") as fh:
-        _deployment = CompatibleUnpickler(fh).load()
+def reload_models():
+    """Reload the deployment pickle and metadata after an Admin retrain.
 
-    MODELS = _deployment.get("models", {})
-    COLS = _deployment.get("cols", FEATURE_COLS)
-    PARAMS = _deployment.get("params", {})
-    HALFLIFE = _deployment.get("halflife", None)
-    HALF = _deployment.get("half", {})
-    TRAINED_UNTIL = _deployment.get("trained_until", None)
-    HS = _deployment.get("hs", list(range(1, 13)))
-    MODEL_READY = True
-    print("[model_loader] Pickle loaded — models ready for horizons", HS)
+    The import-time load keeps normal requests fast.  Retraining calls this
+    function only after the new files have been atomically written.
+    """
+    global MODELS, COLS, PARAMS, HALFLIFE, HALF, TRAINED_UNTIL, HS
+    global MODEL_READY, METADATA, META_READY
+    try:
+        with open(_PKL_PATH, "rb") as fh:
+            deployment = CompatibleUnpickler(fh).load()
+        MODELS = deployment.get("models", {})
+        COLS = deployment.get("cols", FEATURE_COLS)
+        PARAMS = deployment.get("params", {})
+        HALFLIFE = deployment.get("halflife", None)
+        HALF = deployment.get("half", {})
+        TRAINED_UNTIL = deployment.get("trained_until", None)
+        HS = deployment.get("hs", list(range(1, 13)))
+        MODEL_READY = True
+        print("[model_loader] Pickle loaded — models ready for horizons", HS)
+    except FileNotFoundError:
+        MODEL_READY = False
+        print("[model_loader] model/direct_models.pkl not found — predictions disabled.")
+    except Exception as exc:  # noqa: BLE001
+        MODEL_READY = False
+        print(f"[model_loader] Error loading pickle: {exc}")
 
-except FileNotFoundError:
-    print("[model_loader] model/direct_models.pkl not found — predictions disabled.")
-except Exception as exc:  # noqa: BLE001
-    print(f"[model_loader] Error loading pickle: {exc}")
+    try:
+        with open(_META_PATH, "r", encoding="utf-8") as fh:
+            raw = json.load(fh)
+        METADATA = {
+            "feature_set": raw.get("feature_set", "C_B+ENSO"),
+            "target": raw.get("target", "temp_anomaly"),
+            "horizons": raw.get("horizons", list(range(1, 13))),
+            "champion": raw.get("champion", "Ensemble"),
+            "metrics": raw.get("metrics", {}),
+            "trained_until": raw.get("trained_until", TRAINED_UNTIL),
+            "description": raw.get("description", ""),
+        }
+        META_READY = True
+        print("[model_loader] metadata.json loaded.")
+    except FileNotFoundError:
+        META_READY = False
+        print("[model_loader] model/metadata.json not found — metadata unavailable.")
+    except Exception as exc:  # noqa: BLE001
+        META_READY = False
+        print(f"[model_loader] Error loading metadata: {exc}")
 
-# ---------------------------------------------------------------------------
-# Load metadata.json
-# ---------------------------------------------------------------------------
-try:
-    with open(_META_PATH, "r", encoding="utf-8") as fh:
-        _raw = json.load(fh)
 
-    METADATA = {
-        "feature_set": _raw.get("feature_set", "C_B+ENSO"),
-        "target": _raw.get("target", "temp_anomaly"),
-        "horizons": _raw.get("horizons", list(range(1, 13))),
-        "champion": _raw.get("champion", "Ensemble"),
-        "metrics": _raw.get("metrics", {}),
-        "trained_until": _raw.get("trained_until", TRAINED_UNTIL),
-        "description": _raw.get("description", ""),
-    }
-    META_READY = True
-    print("[model_loader] metadata.json loaded.")
-
-except FileNotFoundError:
-    print("[model_loader] model/metadata.json not found — metadata unavailable.")
-except Exception as exc:  # noqa: BLE001
-    print(f"[model_loader] Error loading metadata: {exc}")
+reload_models()

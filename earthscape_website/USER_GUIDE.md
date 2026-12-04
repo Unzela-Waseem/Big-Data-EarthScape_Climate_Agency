@@ -53,7 +53,7 @@ Admins can perform every Analyst task, plus the following:
 - **Alert threshold:** enter a positive temperature-anomaly threshold. Saving it regenerates the alerts from all stored forecast months. The default is 1.50 °C on the GISTEMP 1951–1980 baseline.
 - **Alerts:** acknowledge individual alerts. Acknowledgement records that an Admin reviewed the item; it does not change the forecast or its severity.
 - **Support inbox:** filter by status, reply to a user, and close completed feedback.
-- **Model Performance:** inspect the champion information and request a retrain. The request is recorded in the audit log; model training and evaluation still run in the offline notebook workflow.
+- **Model Performance:** inspect the champion information and select **Refresh model**. The cleaned monthly export is retrained locally with the approved scikit-learn ensemble, the deployment files are written atomically, and the running app reloads them after success. The same workflow can be run from Linux with `scripts/run_retrain.sh`.
 - **System Health:** refresh MongoDB connection, model/metadata status, collection counts, and diagnostic timestamp.
 
 ## Alert levels

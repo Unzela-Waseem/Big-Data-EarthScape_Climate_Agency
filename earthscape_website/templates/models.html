@@ -3,16 +3,16 @@
 {% block crumb %}Model performance{% endblock %}
 {% block content %}
 <div class="page-heading">
-  <div><h1>Model performance</h1><p>Current champion and notebook-reported evaluation results.</p></div>
+  <div><h1>Model performance</h1><p>Current champion, evaluation results and the repeatable refresh workflow.</p></div>
   <span class="status-pill {{ 'ok' if model_ready else 'warning' }}">{{ 'MODEL LOADED' if model_ready else 'MODEL UNAVAILABLE' }}</span>
 </div>
 <article class="card mb-3"><div class="card-body">
   <div class="d-flex align-items-center justify-content-between flex-wrap gap-3">
     <div><span class="eyebrow">CURRENT CHAMPION</span><h2 class="h4 mt-2 mb-1">{{ champion.name }}</h2>
       <p class="text-muted mb-0">Version {{ champion.version }} · feature set {{ feature_set }} · trained through {{ trained_until }}</p></div>
-    {% if is_admin %}<form method="post" action="{{ url_for('retrain') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-forest" type="submit"><i class="bi bi-arrow-repeat me-1"></i>Request retrain</button></form>{% endif %}
+    {% if is_admin %}<form method="post" action="{{ url_for('retrain') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-forest" type="submit"><i class="bi bi-arrow-repeat me-1"></i>Refresh model</button></form>{% endif %}
   </div>
-  <p class="mt-3 mb-0">{{ description }} Retraining stays in the offline notebook workflow; this request is recorded in the audit log.</p>
+  <p class="mt-3 mb-0">{{ description }} Admin refresh uses the cleaned climate CSV and the local scikit-learn pipeline. The deployment pickle is replaced atomically and reloaded only after a successful run.</p>
   <div class="row g-3 mt-2">
     <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-note">Horizon-1 RMSE</div><div class="kpi-value">{{ metrics.rmse }}</div></div></div>
     <div class="col-6 col-lg-3"><div class="kpi-card"><div class="kpi-note">Horizon-1 R²</div><div class="kpi-value">{{ metrics.r2 }}</div></div></div>

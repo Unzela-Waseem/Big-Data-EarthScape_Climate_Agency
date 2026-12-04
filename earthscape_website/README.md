@@ -1,6 +1,6 @@
 # EarthScape Climate Agency
 
-EarthScape is a Flask and MongoDB web portal for the climate analysis completed in the companion notebook. It presents cleaned monthly temperature, CO₂ and ONI records; annual greenhouse-gas data; the saved `v3_direct` forecast model; alerts; and support workflows. It does not process raw satellite imagery or run the Spark notebook jobs from the website.
+EarthScape is a Flask and MongoDB web portal for the climate analysis completed in the companion notebook. It presents cleaned monthly temperature, CO₂ and ONI records; annual greenhouse-gas data; the saved `v3_direct` forecast model; alerts; and support workflows. Hadoop/HDFS/MapReduce are intentionally outside this approved project scope; the website uses MongoDB and the local pandas/scikit-learn workflow.
 
 ## Features and roles
 
@@ -20,7 +20,7 @@ All role restrictions are enforced by Flask route decorators as well as the menu
 - Bootstrap 5, Chart.js 4, HTML/CSS/JavaScript
 - Saved scikit-learn deployment files, loaded once at app import: `model/direct_models.pkl` and `model/metadata.json`
 - MongoDB database: `earthscape`
-- The website reads the cleaned notebook CSV exports. It never recreates/retrains the model.
+- The website reads the cleaned notebook CSV exports. Normal page loads never retrain the model; an Admin can explicitly run the documented refresh workflow when new data is available.
 
 ```text
 earthscape_website/
@@ -43,6 +43,7 @@ earthscape_website/
 - **In-app alerts:** newly created or changed WARNING/CRITICAL forecast alerts create per-user notifications. The bell polls every 20 seconds, shows unread counts and toast notices, and supports mark-all-read. Notifications stay inside the app; no email or SMS is sent.
 - **Optional source fetch:** run `python scripts/fetch_sources.py` to fetch the prior 30 days of daily model-derived weather for the same cities into `station_daily`. The script also reads `data/source/gistemp_grid.nc` when present, calculates area-weighted monthly anomalies against 1951–1980, inserts missing months and stores supplemental NetCDF values beside existing months without changing the primary model input. If the optional file is absent, it prints a skip message and continues.
 - **Admin health:** `/health` and `/api/health_metrics` show CPU, RAM, disk, uptime and average recent request time, plus a rolling CPU/RAM chart. At most 200 metric samples are retained. If `psutil` is unavailable, host measurements display N/A.
+- **Model refresh:** Admins can use **Model performance → Refresh model**. The local `scripts/retrain_model.py` pipeline trains the same 12-horizon Ridge/Random Forest/Gradient Boosting ensemble from the cleaned monthly CSV, writes the pickle atomically, and reloads it without a server restart. It has no Hadoop dependency.
 
 To run the optional fetch after installing requirements and setting `.env`:
 
@@ -70,7 +71,7 @@ if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 5. The supplied NASA, NOAA MLO, and OWID source files are in `data/source/`, and their cleaned exports are already in `data/cleaned/`. To regenerate the exports after replacing a source file, run:
 
 ```powershell
-python scripts/prepare_data.py
+   python scripts/prepare_data.py
 ```
 
 This creates `monthly_climate.csv` (`year,month,temp_anomaly,co2_ppm,oni,is_anomaly,anomaly_method,source`), `annual_ghg.csv`, `arctic_ice.csv`, and `forecast.csv` from the supplied NASA, NOAA MLO, NOAA CPC ONI, OWID, and NSIDC files plus the executed notebook forecast output. ONI is aligned by calendar month and forward-filled by at most three months, matching the supplied notebook. Anomaly flags use robust-z scoring of residuals from the trailing 12-month temperature level, compared with the previous 120 months; no model is retrained. Invalid rows are reported and skipped. The data loader uses natural-key upserts, preserves missing optional values as null, and records each import in the audit collection to invalidate in-memory app caches without expanding the settings schema. See [data/cleaned/README.md](data/cleaned/README.md) for field definitions.
@@ -78,8 +79,8 @@ This creates `monthly_climate.csv` (`year,month,temp_anomaly,co2_ppm,oni,is_anom
 6. Load data and create initial accounts:
 
 ```powershell
-python scripts/load_data.py
-python scripts/create_admin.py
+   python scripts/load_data.py
+   python scripts/create_admin.py
 ```
 
 The first account script creates an Admin from `ADMIN_USERNAME` and `ADMIN_PASSWORD`. It also creates the optional demo Analyst from `ANALYST_USERNAME` and `ANALYST_PASSWORD`. Existing accounts are left unchanged; passwords are not printed.
@@ -87,7 +88,7 @@ The first account script creates an Admin from `ADMIN_USERNAME` and `ADMIN_PASSW
 7. Start the local app:
 
 ```powershell
-python app.py
+   python app.py
 ```
 
 Open `http://127.0.0.1:5000`. For production, run Gunicorn behind a TLS reverse proxy, use `FLASK_ENV=production`, and set a strong `SECRET_KEY`.
@@ -140,10 +141,10 @@ Alert rule: `F >= T` is CRITICAL; else `F >= 0.9 × T` is WARNING; otherwise OK.
 
 - NASA GISS monthly temperature is a processed satellite + weather-station tabular product; the website does not claim raw satellite-image processing.
 - NOAA Mauna Loa CO₂ and CPC ONI are stored in the monthly climate collection. OWID annual emissions are stored in `annual_ghg`.
-- PySpark + Spark SQL with partitioned Parquet are the accepted notebook-side alternative to Hadoop/HDFS/MapReduce/Impala; Hadoop installation is not required by the web app.
+- Pandas/scikit-learn and MongoDB are the approved implementation for this project. Hadoop/HDFS/MapReduce/Impala are excluded from scope; no Hadoop installation is required.
 - Chart.js provides the Tableau-style dashboard. RStudio is not used; analysis is in Python. JSON and NetCDF-derived tabular exports can be added by extending the loader mapping.
 - The Live Monitor fetches current model-based weather separately from replaying stored monthly global climate observations; the replay quarantines a sudden point-to-point jump for demonstration.
-- The Flask retrain control only records an Admin request. Actual training and champion/challenger evaluation stay in the offline notebook.
+- The Admin retrain control executes `scripts/retrain_model.py` against the cleaned CSV, then reloads the deployment model after an atomic write. The original pickle remains intact if retraining fails.
 - Nature photography in the landing/dashboard design is loaded from Unsplash URLs; the website remains functional if an image host is unavailable.
 
 ## Security, reliability and scaling
@@ -163,10 +164,10 @@ Alert rule: `F >= T` is CRITICAL; else `F >= 0.9 × T` is WARNING; otherwise OK.
 |---|---|
 | FR-1 Auth/RBAC/audit | `/login`, `/logout`, `login_required`, `admin_required`, `audit`, hashed users |
 | FR-2 Ingestion | `scripts/load_data.py`: CSV validation, row reports, natural-key upserts, source labels |
-| FR-3 Storage | Nine website collections and indexes in `db.py`; optional `analysis_results`; model/large files remain files |
-| FR-4 Processing display | `/analysis`: Spark summary, correlation, residual metrics/months, ONI, Arctic/Tropics/sea-ice results |
+| FR-3 Storage | MongoDB `earthscape` collections and indexes in `db.py`; HDFS is outside approved scope |
+| FR-4 Processing display | `/analysis`: correlation, residual metrics/months, ONI, Arctic/Tropics/sea-ice results; missing values are handled by the loader |
 | FR-5 Live data and replay | `/live`, `/api/live_weather` (30-second Open-Meteo current feed), `/api/live_data` (separate stored-month replay and quarantine queue) |
-| FR-6 Prediction/models | `/predict`, `/forecast`, `/models`; pickle loaded once, selected horizon, ensemble + interval, fallback to stored output |
+| FR-6 Prediction/models | `/predict`, `/forecast`, `/models`; selected horizon, ensemble + interval, stored fallback, and Admin-triggered local retraining |
 | FR-7 Visualization | `/dashboard`, `/api/chart/history`, `/api/chart/forecast`; KPI, history, CO₂, comparison, forecast and annual GHG charts; filters and line/bar toggle |
 | FR-8 Alerts and notifications | `alerts.py`, `/alerts`, `/threshold`, `/api/notifications`; changed severe alerts notify active users in-app, bell polling/unread badge/toast/mark-read |
 | FR-9 Feedback | `/feedback` user-owned inbox; `/admin/feedback` status filtering/reply/close |
@@ -175,7 +176,7 @@ Alert rule: `F >= T` is CRITICAL; else `F >= 0.9 × T` is WARNING; otherwise OK.
 | NFR-2 Monitoring | Admin-only `/health` and `/api/health_metrics`; psutil CPU/RAM/disk/uptime, average request timing and bounded rolling CPU/RAM chart |
 | NFR-3 Security | Environment-only secrets, password hashes, CSRF, server-side roles, input bounds |
 | NFR-4 Reliability | Friendly database/model errors, Atlas backup note, local JSON export script |
-| NFR-5 Scalability | Signed stateless sessions, Gunicorn/reverse-proxy and Atlas scale guidance |
+| NFR-5 Scalability | Signed stateless sessions, Gunicorn/reverse-proxy and Atlas scale guidance; Hadoop is not used |
 | NFR-6 Compliance | Source units/baseline labelled; data loader separated from web routes; Open-Meteo attribution and model-derived data limitation shown |
 | NFR-7 Documentation | Installation, assumptions, schema, FAQ/user guide, flows and traceability |
 | NFR-8 Usability | Responsive Bootstrap layout, role badge, flash feedback and consistent alert colors |
@@ -194,7 +195,7 @@ Acceptance walkthrough: Admin sign in → dashboard charts → run horizon predi
 4. Reply to a feedback request and show the health page.
 5. Log out; sign in as Analyst; submit feedback and show the blocked threshold page.
 
-Recorded walkthrough: [`deliverables/demo_walkthrough.mp4`](deliverables/demo_walkthrough.mp4). It demonstrates the Admin dashboard, a live prediction, forecast, threshold change and regenerated alerts, analysis/model pages, feedback reply, then the Analyst feedback flow and blocked Admin-only threshold route. The demo threshold and temporary feedback are cleaned up after recording; the stored threshold is restored to 1.50 with 3/5/4 alert counts.
+Recorded walkthrough: [`deliverables/demo_walkthrough.mp4`](deliverables/demo_walkthrough.mp4). It demonstrates the Admin dashboard, a live prediction, forecast, threshold change and regenerated alerts, analysis/model pages, feedback reply, then the Analyst feedback flow and blocked Admin-only threshold route. The demo threshold and temporary feedback are cleaned up after recording; the stored threshold is restored to 1.50 with 3/5/4 alert counts. The SRS implementation matrix is in [`deliverables/SRS_IMPLEMENTATION_REPORT.md`](deliverables/SRS_IMPLEMENTATION_REPORT.md).
 
 Responsive browser QA: every Admin page was opened at 1440, 1024, 768, and 390 px widths; every Analyst page was opened at 390 px. No horizontal overflow or route failures were found. Dashboard screenshots are in `deliverables/qa/`.
 
