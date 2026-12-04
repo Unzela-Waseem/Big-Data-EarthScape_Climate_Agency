@@ -11,9 +11,8 @@
 
   <!-- ============ NAVBAR ============ -->
   <header class="home-nav">
-    <a class="brand-lockup" href="{{ url_for('home') }}">
-      <span class="brand-mark"><i class="bi bi-globe-americas"></i></span>
-      <span>EarthScape<small>CLIMATE AGENCY</small></span>
+    <a class="brand-lockup" href="{{ url_for('home') }}" title="EarthScape Climate Agency">
+      <img src="{{ url_for('static', filename='img/logo-tight.png') }}" alt="EarthScape Climate Agency" class="brand-logo-img">
     </a>
     <nav class="home-nav-links" aria-label="Primary">
       <a href="#features">Features</a>
@@ -230,9 +229,8 @@
 
       <div class="footer-grid">
         <div class="footer-brand">
-          <a class="brand-lockup" href="{{ url_for('home') }}">
-            <span class="brand-mark"><i class="bi bi-globe-americas"></i></span>
-            <span>EarthScape<small>CLIMATE AGENCY</small></span>
+          <a class="brand-lockup" href="{{ url_for('home') }}" title="EarthScape Climate Agency">
+            <img src="{{ url_for('static', filename='img/logo-tight.png') }}" alt="EarthScape Climate Agency" class="brand-logo-img">
           </a>
           <p>Turning climate data into clear, usable decisions. Temperature, CO₂ and greenhouse-gas trends with 12-month forecasts.</p>
         </div>

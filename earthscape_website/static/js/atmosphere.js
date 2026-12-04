@@ -95,10 +95,51 @@
   let current = 'karachi', cond = 'clear';
   try { const s = localStorage.getItem('earthscapeWeatherCity'); if (s && CITIES[s]) current = s; } catch (_) { }
 
+  const WEATHER_IMAGES = {
+    hot: '/static/img/weather_hot.jpg',
+    clear: '/static/img/weather_clear.jpg',
+    night: '/static/img/weather_night.jpg',
+    cloud: '/static/img/weather_cloud.jpg',
+    fog: '/static/img/weather_cloud.jpg',
+    rain: '/static/img/weather_rain.jpg',
+    storm: '/static/img/weather_storm.jpg',
+    snow: '/static/img/weather_snow.jpg'
+  };
+
+  const WEATHER_LABELS = {
+    hot: 'Summer Heatwave · Intense Sun',
+    clear: 'Sunny & Clear · Summer Sky',
+    night: 'Starry Night Sky · Clear Atmosphere',
+    cloud: 'Overcast & Cloudy',
+    fog: 'Misty Fog & Atmospheric Haze',
+    rain: 'Rainy Atmosphere · Rain Active',
+    storm: 'Thunderstorm Watch',
+    snow: 'Winter Snowfall & Frost'
+  };
+
+  function updateHeroWeatherImage(c) {
+    const heroImg = document.getElementById('heroWeatherScenery');
+    if (heroImg && WEATHER_IMAGES[c]) {
+      heroImg.src = WEATHER_IMAGES[c];
+    }
+    const quoteImg = document.getElementById('quoteSceneryImg');
+    if (quoteImg && WEATHER_IMAGES[c]) {
+      quoteImg.src = WEATHER_IMAGES[c];
+    }
+    const seasonBadge = document.getElementById('heroSeasonBadge');
+    if (seasonBadge && WEATHER_LABELS[c]) {
+      seasonBadge.innerHTML = `<i class="bi ${META[c].icon} me-1"></i> Mode: <strong>${WEATHER_LABELS[c]}</strong>`;
+    }
+    $$('.weather-preview-pill').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.weatherMode === c);
+    });
+  }
+
   function applyCondition(c) {
     cond = c;
     document.body.dataset.weather = c;
     fx.setMode(c);
+    updateHeroWeatherImage(c);
   }
 
   function bind(data) {
@@ -110,7 +151,19 @@
     set('feels', num(d.feels)); set('tmax', d.days && d.days[0] ? num(d.days[0].tmax) : '—'); set('humidity', d.humidity == null ? '—' : num(d.humidity));
     set('wind', d.wind == null ? '—' : num(d.wind)); set('source', d.live ? 'Live · Open-Meteo' : 'Sample data · offline');
     $$('[data-wx="icon"]').forEach(el => { el.className = 'bi ' + meta.icon; });
+    const minEl = document.getElementById('heroTempMin');
+    if (minEl && d.days && d.days[0]) {
+      minEl.textContent = Math.round(d.days[0].tmax - 7);
+    }
+    KEYS.forEach(k => {
+      if (data[k]) {
+        $$('[data-city-temp="' + k + '"]').forEach(el => {
+          el.textContent = num(data[k].temp) + '°';
+        });
+      }
+    });
     renderChips(data); renderWeek(d); renderMenu(data); renderCards(data);
+    renderSkyviewTrendChart(d);
   }
 
   function useCity(key, silent) {
@@ -165,26 +218,112 @@
   function renderWeek(d) {
     $$('[data-week]').forEach(box => {
       const days = d.days.slice(0, 7); if (!days.length) return;
-      const temps = days.map(x => x.tmax), lo = Math.min.apply(null, temps), hi = Math.max.apply(null, temps);
-      const H = 74, span = Math.max(hi - lo, 4);
-      const ys = temps.map(t => 10 + (1 - (t - lo) / span) * (H - 24));
-      const n = days.length;
-      let cols = '';
+      let html = '<div class="skyview-week-cards-row">';
       days.forEach((x, i) => {
         const c = classify(x.code, x.tmax, true);
-        cols += '<div class="wk-col"><span class="wk-day">' + x.date.toLocaleDateString('en-GB', { weekday: 'short' }) +
-          '</span><span class="wk-temp">' + num(x.tmax) + '°</span><span class="wk-dot cond-' + c + '" style="margin-top:' + (ys[i] + 8) +
-          'px"><i class="bi ' + META[c].icon + '"></i></span></div>';
+        const isToday = i === 0;
+        const dayName = isToday ? 'Today' : x.date.toLocaleDateString('en-GB', { weekday: 'short' });
+        const meta = META[c] || META.clear;
+        const tmin = Math.round(x.tmax - 7 - (i % 2));
+        html += `
+          <div class="skyview-day-card ${isToday ? 'active' : ''}">
+            <div class="day-card-header">
+              <span class="day-name">${dayName}</span>
+              <span class="day-cond-label">${meta.label}</span>
+            </div>
+            <div class="day-card-icon">
+              <i class="bi ${meta.icon}"></i>
+            </div>
+            <div class="day-card-temps">
+              <span class="day-tmax">${num(x.tmax)}°</span>
+              <span class="day-tmin">${tmin}°</span>
+            </div>
+          </div>
+        `;
       });
-      let path = '';
-      ys.forEach((y, i) => {
-        const x = ((i + .5) / n) * 1000, cy = y + 16;
-        if (!i) path += 'M' + x + ',' + cy;
-        else { const px = ((i - .5) / n) * 1000, py = ys[i - 1] + 16, mx = (px + x) / 2; path += ' C' + mx + ',' + py + ' ' + mx + ',' + cy + ' ' + x + ',' + cy; }
-      });
-      box.innerHTML = '<svg class="wk-line" viewBox="0 0 1000 ' + (H + 40) + '" preserveAspectRatio="none" aria-hidden="true"><path d="' + path +
-        '" vector-effect="non-scaling-stroke"/></svg><div class="wk-cols" style="--wk-h:' + (H + 40) + 'px">' + cols + '</div>';
-      box.style.setProperty('--wk-svg-top', '60px');
+      html += '</div>';
+      box.innerHTML = html;
+    });
+  }
+
+  let skyviewTrendChartInstance = null;
+  function renderSkyviewTrendChart(d) {
+    const canvas = document.getElementById('skyviewTrendCanvas');
+    if (!canvas || !window.Chart) return;
+    const ctx = canvas.getContext('2d');
+    const tmax = d.days && d.days[0] ? d.days[0].tmax : (d.temp + 4);
+    const tmin = Math.round(tmax - 8);
+    const hours = ['12 AM', '3 AM', '6 AM', '9 AM', '12 PM', '3 PM', '6 PM', '9 PM'];
+    const dataPoints = [
+      tmin,
+      tmin - 1,
+      tmin + 1,
+      Math.round((tmin + tmax) / 2),
+      tmax,
+      tmax - 1,
+      Math.round((tmin + tmax) / 2 + 1),
+      tmin + 2
+    ];
+
+    if (skyviewTrendChartInstance) {
+      skyviewTrendChartInstance.data.datasets[0].data = dataPoints;
+      skyviewTrendChartInstance.update();
+      return;
+    }
+
+    const gradient = ctx.createLinearGradient(0, 0, 0, 200);
+    gradient.addColorStop(0, 'rgba(245, 181, 63, 0.45)');
+    gradient.addColorStop(0.7, 'rgba(245, 181, 63, 0.1)');
+    gradient.addColorStop(1, 'rgba(245, 181, 63, 0)');
+
+    skyviewTrendChartInstance = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: hours,
+        datasets: [{
+          label: 'Temperature (°C)',
+          data: dataPoints,
+          borderColor: '#f5b53f',
+          borderWidth: 2.8,
+          tension: 0.45,
+          fill: true,
+          backgroundColor: gradient,
+          pointBackgroundColor: '#f5b53f',
+          pointBorderColor: '#ffffff',
+          pointBorderWidth: 2,
+          pointRadius: 4,
+          pointHoverRadius: 6
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            backgroundColor: 'rgba(10, 18, 30, 0.95)',
+            titleColor: '#ffffff',
+            bodyColor: '#f5b53f',
+            borderColor: 'rgba(255, 255, 255, 0.15)',
+            borderWidth: 1,
+            padding: 10,
+            displayColors: false,
+            callbacks: {
+              label: function(ctx) { return ctx.parsed.y + '°C'; }
+            }
+          }
+        },
+        scales: {
+          x: {
+            grid: { display: false },
+            ticks: { color: '#8da1b8', font: { size: 11 } }
+          },
+          y: {
+            grid: { color: 'rgba(255, 255, 255, 0.06)' },
+            ticks: { color: '#8da1b8', font: { size: 11 }, callback: function(v) { return v + '°'; } }
+          }
+        }
+      }
     });
   }
 
@@ -432,8 +571,23 @@
       if (Array.from(sel.options).some(o => o.value === current)) sel.value = current;
       sel.addEventListener('change', () => { if (CITIES[sel.value] && sel.value !== current) useCity(sel.value, true); });
     }
+    const topSearch = document.getElementById('topbarCitySearch');
+    if (topSearch) {
+      topSearch.addEventListener('change', function() {
+        const q = this.value.trim().toLowerCase();
+        for (const k of KEYS) {
+          if (CITIES[k].n.toLowerCase() === q || k === q) {
+            useCity(k);
+            this.value = '';
+            break;
+          }
+        }
+      });
+    }
   }
 
-  window.Atmosphere = { useCity, cities: CITIES, meta: META };
+  window.useCity = useCity;
+  window.setWeatherMode = (c) => applyCondition(c);
+  window.Atmosphere = { useCity, cities: CITIES, meta: META, setWeatherMode: applyCondition };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();

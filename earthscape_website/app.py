@@ -3,11 +3,16 @@ EarthScape Climate Agency — Main Flask Application
 All routes, authentication, prediction logic, and admin features.
 """
 
+import csv
+import io
+import json
 import math
 import os
 import copy
+import tempfile
 import threading
 import time
+import uuid
 import warnings
 from datetime import datetime, timezone
 from functools import wraps
@@ -18,17 +23,20 @@ import pandas as pd
 from bson import ObjectId
 from flask import (
     Flask,
+    Response,
     abort,
     flash,
     jsonify,
     redirect,
     render_template,
     request,
+    send_file,
     session,
     url_for,
 )
 from flask_wtf.csrf import CSRFProtect
 from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
 from alerts import classify, regenerate_alerts
 from config import Config
@@ -213,6 +221,18 @@ def admin_required(f):
     return decorated
 
 
+def analyst_or_admin_required(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        if "user_id" not in session:
+            flash("Please log in first.", "warning")
+            return redirect(url_for("login"))
+        if session.get("role") not in {"admin", "analyst"}:
+            abort(403)
+        return f(*args, **kwargs)
+    return decorated
+
+
 # ==========================================================================
 # Error Handlers
 # ==========================================================================
@@ -266,9 +286,13 @@ def login():
         pw_hash = user.get("password_hash") if user else None
         is_active = user.get("is_active", False) if user else False
         if user and is_active and pw_hash and check_password_hash(pw_hash, password):
+            role = (user.get("role") or "").strip().lower()
+            if role not in {"admin", "analyst"}:
+                flash("Account disabled, contact Admin", "danger")
+                return render_template("login.html")
             session["user_id"] = str(user["_id"])
             session["username"] = user["username"]
-            session["role"] = user.get("role", "analyst")
+            session["role"] = role
             _audit(db, "login", username)
             flash(f"Welcome back, {username}!", "success")
             return redirect(url_for("dashboard"))
@@ -504,6 +528,11 @@ def analysis():
         "sources": "NASA GISS, NOAA CO2, OWID GHG, CPC ONI",
     }
 
+    selected_city = request.args.get("city", "").strip()
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+    city_analysis = _get_city_analysis_data(db, selected_city, start_date, end_date)
+
     return render_template(
         "analysis.html",
         correlation=corr,
@@ -515,6 +544,392 @@ def analysis():
         anomalies=anomalies,
         spark_summary=spark_summary,
         results=results,
+        city_analysis=city_analysis,
+    )
+
+
+def _get_city_analysis_data(db, selected_city="", start_date="", end_date=""):
+    """Build city-wise statistics, chart series, comparison table, and anomaly flags from uploaded climate_data."""
+    cities = sorted(c for c in db.climate_data.distinct("city") if c)
+    if not cities:
+        return {"has_data": False, "cities": []}
+
+    city = selected_city if selected_city in cities else cities[0]
+
+    # City-wide average temperature (used for the >10 C anomaly rule and comparison table)
+    comparison_pipeline = [
+        {
+            "$group": {
+                "_id": "$city",
+                "avg_temp": {"$avg": "$temperature"},
+                "max_temp": {"$max": "$temperature"},
+                "min_temp": {"$min": "$temperature"},
+                "total_rainfall": {"$sum": "$rainfall"},
+                "avg_humidity": {"$avg": "$humidity"},
+                "avg_wind_speed": {"$avg": "$wind_speed"},
+                "avg_air_quality": {"$avg": "$air_quality"},
+                "count": {"$sum": 1},
+            }
+        },
+        {"$sort": {"_id": 1}},
+    ]
+    comparison = []
+    city_overall_avg = None
+    for item in db.climate_data.aggregate(comparison_pipeline):
+        avg_t = round(float(item["avg_temp"]), 2)
+        if item["_id"] == city:
+            city_overall_avg = avg_t
+        comparison.append({
+            "city": item["_id"],
+            "avg_temp": avg_t,
+            "max_temp": round(float(item["max_temp"]), 2),
+            "min_temp": round(float(item["min_temp"]), 2),
+            "total_rainfall": round(float(item["total_rainfall"]), 2),
+            "avg_humidity": round(float(item["avg_humidity"]), 2),
+            "avg_wind_speed": _rounded_optional(item.get("avg_wind_speed")),
+            "avg_air_quality": _rounded_optional(item.get("avg_air_quality")),
+            "count": int(item["count"]),
+        })
+
+    comparison_chart = {
+        "cities": [row["city"] for row in comparison],
+        "wind_speeds": [row["avg_wind_speed"] for row in comparison],
+        "air_qualities": [row["avg_air_quality"] for row in comparison],
+    }
+
+    query = {"city": city}
+    date_filter = {}
+    if start_date:
+        date_filter["$gte"] = start_date
+    if end_date:
+        date_filter["$lte"] = end_date
+    if date_filter:
+        query["date"] = date_filter
+
+    raw_rows = list(db.climate_data.find(query, {"_id": 0}).sort("date", 1))
+    if not raw_rows:
+        return {
+            "has_data": True,
+            "cities": cities,
+            "selected_city": city,
+            "start_date": start_date,
+            "end_date": end_date,
+            "effective_start": start_date or "—",
+            "effective_end": end_date or "—",
+            "summary": None,
+            "rows": [],
+            "anomalies": [],
+            "comparison": comparison,
+            "comparison_chart": comparison_chart,
+            "chart": {"dates": [], "temperatures": [], "rainfall": []},
+        }
+
+    temps = [float(r["temperature"]) for r in raw_rows]
+    hums = [float(r["humidity"]) for r in raw_rows]
+    rains = [float(r["rainfall"]) for r in raw_rows]
+    winds = [float(r["wind_speed"]) for r in raw_rows if _numeric_optional(r.get("wind_speed")) is not None]
+    air_values = [float(r["air_quality"]) for r in raw_rows if _numeric_optional(r.get("air_quality")) is not None]
+
+    avg_temp = round(sum(temps) / len(temps), 2)
+    baseline_avg = city_overall_avg if city_overall_avg is not None else avg_temp
+    summary = {
+        "avg_temp": avg_temp,
+        "max_temp": round(max(temps), 2),
+        "min_temp": round(min(temps), 2),
+        "total_rainfall": round(sum(rains), 2),
+        "avg_humidity": round(sum(hums) / len(hums), 2),
+        "avg_wind_speed": _rounded_optional(sum(winds) / len(winds) if winds else None),
+        "avg_air_quality": _rounded_optional(sum(air_values) / len(air_values) if air_values else None),
+        "record_count": len(raw_rows),
+    }
+
+    annotated_rows = []
+    anomalies = []
+    for r in raw_rows:
+        temp_val = float(r["temperature"])
+        diff = abs(temp_val - baseline_avg)
+        is_unusual = diff > 10.0
+        row_item = {
+            "date": r["date"],
+            "city": r["city"],
+            "temperature": round(temp_val, 2),
+            "humidity": round(float(r["humidity"]), 2),
+            "rainfall": round(float(r["rainfall"]), 2),
+            "wind_speed": _rounded_optional(r.get("wind_speed")),
+            "air_quality": _rounded_optional(r.get("air_quality")),
+            "diff_from_avg": round(diff, 2),
+            "is_unusual": is_unusual,
+            "status": "Unusual Record" if is_unusual else "Normal",
+        }
+        annotated_rows.append(row_item)
+        if is_unusual:
+            anomalies.append(row_item)
+
+    return {
+        "has_data": True,
+        "cities": cities,
+        "selected_city": city,
+        "start_date": start_date,
+        "end_date": end_date,
+        "effective_start": raw_rows[0]["date"],
+        "effective_end": raw_rows[-1]["date"],
+        "baseline_avg": baseline_avg,
+        "summary": summary,
+        "rows": annotated_rows,
+        "anomalies": anomalies,
+        "comparison": comparison,
+        "comparison_chart": comparison_chart,
+        "chart": {
+            "dates": [r["date"] for r in annotated_rows],
+            "temperatures": [r["temperature"] for r in annotated_rows],
+            "rainfall": [r["rainfall"] for r in annotated_rows],
+        },
+    }
+
+
+def _numeric_optional(value):
+    """Return a finite optional measurement, preserving missing values as None."""
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _rounded_optional(value):
+    number = _numeric_optional(value)
+    return round(number, 2) if number is not None else None
+
+
+def _pdf_optional(value):
+    """Format optional values with a PDF-safe em dash for missing measurements."""
+    return str(value) if value is not None else chr(0x97)
+
+
+def _export_report_data():
+    db = _db_or_error()
+    if db is None:
+        return None, (render_template("error.html", message="Database connection failed, please try again later."), 500)
+    city = request.args.get("city", "").strip()
+    start_date = request.args.get("start_date", "").strip()
+    end_date = request.args.get("end_date", "").strip()
+    data = _get_city_analysis_data(db, city, start_date, end_date)
+    if not data.get("has_data") or not data.get("summary"):
+        flash("No uploaded climate data available for the selected city/date range.", "warning")
+        return None, redirect(url_for("analysis"))
+    return data, None
+
+
+@app.route("/analysis/export/csv")
+@login_required
+def export_analysis_csv():
+    data, err_resp = _export_report_data()
+    if err_resp is not None:
+        return err_resp
+
+    s = data["summary"]
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["EarthScape Climate Agency - City Analysis Report"])
+    writer.writerow(["City", data["selected_city"]])
+    writer.writerow(["Date Range", f"{data['effective_start']} to {data['effective_end']}"])
+    writer.writerow(["Average Temperature (C)", s["avg_temp"]])
+    writer.writerow(["Maximum Temperature (C)", s["max_temp"]])
+    writer.writerow(["Minimum Temperature (C)", s["min_temp"]])
+    writer.writerow(["Average Humidity (%)", s["avg_humidity"]])
+    writer.writerow(["Average Wind Speed", s["avg_wind_speed"] if s["avg_wind_speed"] is not None else "—"])
+    writer.writerow(["Average Air Quality", s["avg_air_quality"] if s["avg_air_quality"] is not None else "—"])
+    writer.writerow(["Total Rainfall (mm)", s["total_rainfall"]])
+    writer.writerow(["Detected Anomalies (>10 C from city avg)", len(data["anomalies"])])
+    writer.writerow([])
+    writer.writerow(["City Comparison"])
+    writer.writerow(["City", "Avg Temperature (C)", "Max Temperature (C)", "Min Temperature (C)", "Total Rainfall (mm)", "Avg Humidity (%)", "Avg Wind Speed", "Avg Air Quality", "Records"])
+    for row in data["comparison"]:
+        writer.writerow([
+            row["city"], row["avg_temp"], row["max_temp"], row["min_temp"],
+            row["total_rainfall"], row["avg_humidity"],
+            row["avg_wind_speed"] if row["avg_wind_speed"] is not None else "—",
+            row["avg_air_quality"] if row["avg_air_quality"] is not None else "—",
+            row["count"],
+        ])
+    writer.writerow([])
+    writer.writerow(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Wind Speed", "Air Quality", "Status"])
+    for r in data["rows"]:
+        writer.writerow([
+            r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"],
+            r["wind_speed"] if r["wind_speed"] is not None else "—",
+            r["air_quality"] if r["air_quality"] is not None else "—", r["status"],
+        ])
+
+    safe_city = secure_filename(data["selected_city"]) or "city"
+    return Response(
+        buf.getvalue(),
+        mimetype="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f"attachment; filename={safe_city}_climate_report.csv"},
+    )
+
+
+@app.route("/analysis/export/excel")
+@login_required
+def export_analysis_excel():
+    data, err_resp = _export_report_data()
+    if err_resp is not None:
+        return err_resp
+
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws_sum = wb.active
+    ws_sum.title = "Summary"
+    s = data["summary"]
+    summary_rows = [
+        ("EarthScape Climate Agency - City Analysis Report", ""),
+        ("City", data["selected_city"]),
+        ("Date Range", f"{data['effective_start']} to {data['effective_end']}"),
+        ("Average Temperature (C)", s["avg_temp"]),
+        ("Maximum Temperature (C)", s["max_temp"]),
+        ("Minimum Temperature (C)", s["min_temp"]),
+        ("Average Humidity (%)", s["avg_humidity"]),
+        ("Average Wind Speed", s["avg_wind_speed"] if s["avg_wind_speed"] is not None else "—"),
+        ("Average Air Quality", s["avg_air_quality"] if s["avg_air_quality"] is not None else "—"),
+        ("Total Rainfall (mm)", s["total_rainfall"]),
+        ("Detected Anomalies (>10 C from city avg)", len(data["anomalies"])),
+    ]
+    for row in summary_rows:
+        ws_sum.append(list(row))
+
+    ws_comparison = wb.create_sheet(title="City Comparison")
+    ws_comparison.append(["City", "Avg Temperature (C)", "Max Temperature (C)", "Min Temperature (C)", "Total Rainfall (mm)", "Avg Humidity (%)", "Avg Wind Speed", "Avg Air Quality", "Records"])
+    for row in data["comparison"]:
+        ws_comparison.append([
+            row["city"], row["avg_temp"], row["max_temp"], row["min_temp"],
+            row["total_rainfall"], row["avg_humidity"],
+            row["avg_wind_speed"] if row["avg_wind_speed"] is not None else "—",
+            row["avg_air_quality"] if row["avg_air_quality"] is not None else "—",
+            row["count"],
+        ])
+
+    ws_rows = wb.create_sheet(title="Records")
+    ws_rows.append(["Date", "City", "Temperature (C)", "Humidity (%)", "Rainfall (mm)", "Wind Speed", "Air Quality", "Status"])
+    for r in data["rows"]:
+        ws_rows.append([
+            r["date"], r["city"], r["temperature"], r["humidity"], r["rainfall"],
+            r["wind_speed"] if r["wind_speed"] is not None else "—",
+            r["air_quality"] if r["air_quality"] is not None else "—", r["status"],
+        ])
+
+    out = io.BytesIO()
+    wb.save(out)
+    out.seek(0)
+    safe_city = secure_filename(data["selected_city"]) or "city"
+    return send_file(
+        out,
+        as_attachment=True,
+        download_name=f"{safe_city}_climate_report.xlsx",
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+@app.route("/analysis/export/pdf")
+@login_required
+def export_analysis_pdf():
+    data, err_resp = _export_report_data()
+    if err_resp is not None:
+        return err_resp
+
+    from fpdf import FPDF
+
+    s = data["summary"]
+    pdf = FPDF()
+    pdf.set_auto_page_break(auto=True, margin=15)
+    pdf.add_page()
+
+    pdf.set_font("Helvetica", "B", 16)
+    pdf.cell(0, 10, "EarthScape Climate Agency - City Report", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 11)
+    pdf.cell(0, 7, f"City: {data['selected_city']}   |   Date Range: {data['effective_start']} to {data['effective_end']}", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "Summary Statistics", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 10)
+    metrics = [
+        f"Average Temperature: {s['avg_temp']} C",
+        f"Maximum Temperature: {s['max_temp']} C",
+        f"Minimum Temperature: {s['min_temp']} C",
+        f"Average Humidity: {s['avg_humidity']} %",
+        f"Average Wind Speed: {_pdf_optional(s['avg_wind_speed'])}",
+        f"Average Air Quality: {_pdf_optional(s['avg_air_quality'])}",
+        f"Total Rainfall: {s['total_rainfall']} mm",
+    ]
+    for line in metrics:
+        pdf.cell(0, 6, line, new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(3)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "City Comparison", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 7)
+    comparison_widths = [23, 25, 22, 22, 22, 22, 22, 22, 10]
+    comparison_headers = ["City", "Avg Temp", "Max Temp", "Min Temp", "Rainfall", "Humidity", "Wind Speed", "Air Quality", "Records"]
+    for width, header in zip(comparison_widths, comparison_headers):
+        pdf.cell(width, 6, header, border=1)
+    pdf.ln()
+    pdf.set_font("Helvetica", "", 7)
+    for row in data["comparison"]:
+        values = [
+            row["city"], row["avg_temp"], row["max_temp"], row["min_temp"], row["total_rainfall"],
+            row["avg_humidity"], _pdf_optional(row["avg_wind_speed"]),
+            _pdf_optional(row["avg_air_quality"]), row["count"],
+        ]
+        for width, value in zip(comparison_widths, values):
+            pdf.cell(width, 6, str(value)[:15], border=1)
+        pdf.ln()
+    pdf.ln(3)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "Detected Anomalies (>10 C from city average)", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 10)
+    if data["anomalies"]:
+        for a in data["anomalies"]:
+            pdf.cell(
+                0,
+                6,
+                f"Unusual Record: {a['date']} | {a['city']} | {a['temperature']} C ({a['diff_from_avg']} C from avg {data['baseline_avg']} C)",
+                new_x="LMARGIN",
+                new_y="NEXT",
+            )
+    else:
+        pdf.cell(0, 6, "No unusual records detected.", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(4)
+
+    pdf.set_font("Helvetica", "B", 12)
+    pdf.cell(0, 8, "Observations", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "B", 9)
+    col_widths = [23, 25, 22, 22, 22, 22, 22, 22]
+    headers = ["Date", "City", "Temp (C)", "Humidity (%)", "Rain (mm)", "Wind", "Air", "Status"]
+    for w, h in zip(col_widths, headers):
+        pdf.cell(w, 7, h, border=1)
+    pdf.ln()
+
+    pdf.set_font("Helvetica", "", 9)
+    for r in data["rows"]:
+        vals = [
+            r["date"], r["city"], str(r["temperature"]), str(r["humidity"]), str(r["rainfall"]),
+            _pdf_optional(r["wind_speed"]), _pdf_optional(r["air_quality"]), r["status"],
+        ]
+        for w, v in zip(col_widths, vals):
+            pdf.cell(w, 6, v[:20], border=1)
+        pdf.ln()
+
+    pdf_bytes = bytes(pdf.output())
+    safe_city = secure_filename(data["selected_city"]) or "city"
+    return send_file(
+        io.BytesIO(pdf_bytes),
+        as_attachment=True,
+        download_name=f"{safe_city}_climate_report.pdf",
+        mimetype="application/pdf",
     )
 
 
@@ -755,8 +1170,349 @@ def _build_features(db, horizon):
     return row[expected_cols], target_date, float(base.loc[feature_date])
 
 
+_REQUIRED_UPLOAD_COLS = ("date", "city", "temperature", "humidity", "rainfall")
+_OPTIONAL_UPLOAD_COLS = ("wind_speed", "air_quality", "co2")
+_UPLOAD_COL_LABELS = {
+    "date": "Date",
+    "city": "City",
+    "temperature": "Temperature",
+    "humidity": "Humidity",
+    "rainfall": "Rainfall",
+    "wind_speed": "Wind Speed",
+    "air_quality": "Air Quality",
+    "co2": "CO2",
+}
+
+
+def _normalize_col_name(col):
+    return str(col).strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def _parse_optional_float(value):
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    text = str(value).strip()
+    if not text or text.lower() in {"nan", "none", "null", "na", "n/a"}:
+        return None
+    try:
+        num = float(text)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _parse_required_float(value):
+    num = _parse_optional_float(value)
+    return num
+
+
+def _pending_upload_path(token):
+    try:
+        safe_token = uuid.UUID(str(token)).hex
+    except (ValueError, TypeError):
+        return None
+    return os.path.join(tempfile.gettempdir(), f"earthscape_upload_{safe_token}.json")
+
+
+def _save_pending_upload(payload):
+    token = uuid.uuid4().hex
+    path = _pending_upload_path(token)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+    return token
+
+
+def _load_pending_upload(token, remove=False):
+    path = _pending_upload_path(token)
+    if not path or not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        data = None
+    if remove:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+    return data
+
+
+def _parse_uploaded_dataset(file_storage, db):
+    """Validate and parse an uploaded CSV or JSON climate dataset."""
+    raw_name = file_storage.filename or ""
+    filename = secure_filename(raw_name)
+    if not filename:
+        return None, "Please choose a CSV or JSON file to upload."
+
+    ext = os.path.splitext(filename)[1].lower()
+    if ext not in {".csv", ".json"}:
+        return None, "Unsupported file format. Please upload a .csv or .json file."
+
+    raw_bytes = file_storage.read()
+    if not raw_bytes:
+        return None, "The uploaded file is empty."
+
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        try:
+            text = raw_bytes.decode("latin-1")
+        except UnicodeDecodeError:
+            return None, "Unable to decode file text. Please save the file as UTF-8."
+
+    try:
+        if ext == ".csv":
+            df = pd.read_csv(io.StringIO(text))
+        else:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                for wrapper_key in ("data", "records", "rows"):
+                    if isinstance(parsed.get(wrapper_key), list):
+                        parsed = parsed[wrapper_key]
+                        break
+            if not isinstance(parsed, list) or not all(isinstance(item, dict) for item in parsed):
+                return None, "JSON file must contain a list of row objects."
+            df = pd.DataFrame(parsed)
+    except Exception as exc:  # noqa: BLE001
+        return None, f"Could not parse {ext.upper()} file: {exc}"
+
+    if df.empty and len(df.columns) == 0:
+        return None, "The uploaded file contains no columns or data."
+
+    col_map = {}
+    for col in df.columns:
+        norm = _normalize_col_name(col)
+        if norm in _REQUIRED_UPLOAD_COLS or norm in _OPTIONAL_UPLOAD_COLS:
+            col_map.setdefault(norm, col)
+
+    missing_cols = [
+        _UPLOAD_COL_LABELS[col] for col in _REQUIRED_UPLOAD_COLS if col not in col_map
+    ]
+    if missing_cols:
+        return None, f"Missing required column(s): {', '.join(missing_cols)}. Nothing was saved."
+
+    if len(df) == 0:
+        return None, "The uploaded file has headers but no data rows."
+
+    existing_keys = {
+        (doc.get("date"), doc.get("city"))
+        for doc in db.climate_data.find({}, {"_id": 0, "date": 1, "city": 1})
+    }
+
+    seen_in_file = set()
+    valid_rows = []
+    sample_rows = []
+    skipped_rows = 0
+    duplicate_rows = 0
+    has_optional = {opt: (opt in col_map) for opt in _OPTIONAL_UPLOAD_COLS}
+
+    for _, raw_row in df.iterrows():
+        raw_date = raw_row[col_map["date"]]
+        raw_city = raw_row[col_map["city"]]
+
+        if pd.isna(raw_date) or pd.isna(raw_city):
+            skipped_rows += 1
+            continue
+
+        city_str = str(raw_city).strip()
+        if not city_str or city_str.lower() in {"nan", "none", "null"}:
+            skipped_rows += 1
+            continue
+
+        parsed_dt = pd.to_datetime(raw_date, errors="coerce")
+        if pd.isna(parsed_dt):
+            skipped_rows += 1
+            continue
+        date_str = parsed_dt.strftime("%Y-%m-%d")
+
+        temp_val = _parse_required_float(raw_row[col_map["temperature"]])
+        hum_val = _parse_required_float(raw_row[col_map["humidity"]])
+        rain_val = _parse_required_float(raw_row[col_map["rainfall"]])
+        if temp_val is None or hum_val is None or rain_val is None:
+            skipped_rows += 1
+            continue
+
+        row_doc = {
+            "date": date_str,
+            "city": city_str,
+            "temperature": temp_val,
+            "humidity": hum_val,
+            "rainfall": rain_val,
+            "wind_speed": _parse_optional_float(raw_row[col_map["wind_speed"]]) if has_optional["wind_speed"] else None,
+            "air_quality": _parse_optional_float(raw_row[col_map["air_quality"]]) if has_optional["air_quality"] else None,
+            "co2": _parse_optional_float(raw_row[col_map["co2"]]) if has_optional["co2"] else None,
+        }
+        if len(sample_rows) < 10:
+            sample_rows.append(row_doc)
+
+        key = (date_str, city_str)
+        if key in seen_in_file or key in existing_keys:
+            duplicate_rows += 1
+            continue
+
+        seen_in_file.add(key)
+        valid_rows.append(row_doc)
+
+    preview_rows = valid_rows[:10] if valid_rows else sample_rows[:10]
+    payload = {
+        "filename": filename,
+        "total_rows": int(len(df)),
+        "saved_rows": len(valid_rows),
+        "skipped_rows": skipped_rows,
+        "duplicate_rows": duplicate_rows,
+        "has_optional": has_optional,
+        "preview_rows": preview_rows,
+        "valid_rows": valid_rows,
+    }
+    return payload, None
+
+
+@app.route("/upload", methods=["GET", "POST"])
+@analyst_or_admin_required
+def upload():
+    db = _db_or_error()
+    if db is None:
+        return render_template("error.html", message="Database connection failed, please try again later.")
+
+    if request.method == "POST":
+        file_storage = request.files.get("file")
+        if file_storage is None or not file_storage.filename:
+            flash("Please select a CSV or JSON file to upload.", "danger")
+            return redirect(url_for("upload"))
+
+        payload, error_msg = _parse_uploaded_dataset(file_storage, db)
+        if error_msg:
+            flash(error_msg, "danger")
+            return redirect(url_for("upload"))
+
+        old_token = session.pop("pending_upload_token", None)
+        if old_token:
+            _load_pending_upload(old_token, remove=True)
+
+        session["pending_upload_token"] = _save_pending_upload(payload)
+        return redirect(url_for("upload"))
+
+    pending_preview = None
+    token = session.get("pending_upload_token")
+    if token:
+        pending_data = _load_pending_upload(token, remove=False)
+        if pending_data is not None:
+            pending_preview = {
+                "filename": pending_data["filename"],
+                "total_rows": pending_data["total_rows"],
+                "saved_rows": pending_data["saved_rows"],
+                "skipped_rows": pending_data["skipped_rows"],
+                "duplicate_rows": pending_data["duplicate_rows"],
+                "has_optional": pending_data.get("has_optional", {}),
+                "preview_rows": pending_data.get("preview_rows", []),
+            }
+        else:
+            session.pop("pending_upload_token", None)
+
+    datasets = list(db.datasets.find().sort("uploaded_at", -1))
+    return render_template("upload.html", preview=pending_preview, datasets=datasets)
+
+
+@app.route("/upload/confirm", methods=["POST"])
+@analyst_or_admin_required
+def upload_confirm():
+    db = _db_or_error()
+    if db is None:
+        return render_template("error.html", message="Database connection failed, please try again later.")
+
+    token = session.pop("pending_upload_token", None)
+    payload = _load_pending_upload(token, remove=True) if token else None
+    if payload is None:
+        flash("No pending upload found to confirm. Please upload your file again.", "warning")
+        return redirect(url_for("upload"))
+
+    existing_keys = {
+        (doc.get("date"), doc.get("city"))
+        for doc in db.climate_data.find({}, {"_id": 0, "date": 1, "city": 1})
+    }
+
+    duplicate_count = payload.get("duplicate_rows", 0)
+    rows_to_insert = []
+    for row in payload.get("valid_rows", []):
+        key = (row["date"], row["city"])
+        if key in existing_keys:
+            duplicate_count += 1
+            continue
+        existing_keys.add(key)
+        rows_to_insert.append(row)
+
+    dataset_doc = {
+        "filename": payload["filename"],
+        "uploaded_by": session.get("username", "unknown"),
+        "uploaded_at": _now(),
+        "total_rows": payload["total_rows"],
+        "saved_rows": len(rows_to_insert),
+        "skipped_rows": payload["skipped_rows"],
+        "duplicate_rows": duplicate_count,
+    }
+    insert_res = db.datasets.insert_one(dataset_doc)
+    dataset_id = insert_res.inserted_id
+
+    if rows_to_insert:
+        docs_with_id = [{**row, "dataset_id": dataset_id} for row in rows_to_insert]
+        db.climate_data.insert_many(docs_with_id)
+
+    _audit(
+        db,
+        "dataset_upload",
+        detail=f"Uploaded {payload['filename']}: {len(rows_to_insert)} saved, {payload['skipped_rows']} skipped, {duplicate_count} duplicates.",
+    )
+    flash(
+        f"{len(rows_to_insert)} rows saved from {payload['filename']} "
+        f"({payload['skipped_rows']} skipped, {duplicate_count} duplicate(s) skipped).",
+        "success" if rows_to_insert else "info",
+    )
+    return redirect(url_for("upload"))
+
+
+@app.route("/upload/cancel", methods=["POST"])
+@analyst_or_admin_required
+def upload_cancel():
+    token = session.pop("pending_upload_token", None)
+    if token:
+        _load_pending_upload(token, remove=True)
+    flash("Pending upload cancelled.", "info")
+    return redirect(url_for("upload"))
+
+
+@app.route("/upload/<dataset_id>/delete", methods=["POST"])
+@analyst_or_admin_required
+def delete_dataset(dataset_id):
+    db = _db_or_error()
+    if db is None:
+        return render_template("error.html", message="Database connection failed, please try again later.")
+
+    if not ObjectId.is_valid(dataset_id):
+        abort(404)
+
+    oid = ObjectId(dataset_id)
+    dataset = db.datasets.find_one({"_id": oid})
+    if dataset is None:
+        abort(404)
+
+    if session.get("role") != "admin" and dataset.get("uploaded_by") != session.get("username"):
+        abort(403)
+
+    deleted_rows = db.climate_data.delete_many({"dataset_id": oid}).deleted_count
+    db.datasets.delete_one({"_id": oid})
+    _audit(
+        db,
+        "dataset_delete",
+        detail=f"Deleted dataset {dataset.get('filename', dataset_id)} ({deleted_rows} climate_data rows).",
+    )
+    flash(f"Deleted dataset '{dataset.get('filename', '')}' and {deleted_rows} climate data row(s).", "success")
+    return redirect(url_for("upload"))
+
+
 @app.route("/predict", methods=["GET", "POST"])
-@login_required
+@analyst_or_admin_required
 def predict():
     if not MODEL_READY:
         return render_template(

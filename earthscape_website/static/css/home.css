@@ -44,6 +44,8 @@
   backdrop-filter: blur(20px);
 }
 .home-nav .brand-lockup { padding: 0; }
+.home-nav .brand-logo-img { height: 34px; }
+.footer-brand .brand-logo-img { height: 38px; }
 .home-nav-links { display: flex; align-items: center; gap: 28px; font-size: .92rem; font-weight: 500; }
 .home-nav-links a:not(.btn) { color: #d3deea; }
 .home-nav-links a:not(.btn):hover { color: #fff; }

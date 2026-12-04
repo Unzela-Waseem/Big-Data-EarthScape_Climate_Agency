@@ -10,3 +10,5 @@ gunicorn
 xarray
 netCDF4
 psutil
+openpyxl
+fpdf2

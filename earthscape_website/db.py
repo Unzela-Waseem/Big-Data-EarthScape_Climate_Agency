@@ -81,6 +81,11 @@ def _ensure_indexes(db):
             [("city", ASCENDING), ("date", ASCENDING)], unique=True, background=True
         )
         db.metrics.create_index([("timestamp", DESCENDING)], background=True)
+        db.datasets.create_index([("uploaded_at", DESCENDING)], background=True)
+        db.climate_data.create_index(
+            [("date", ASCENDING), ("city", ASCENDING)], unique=True, background=True
+        )
+        db.climate_data.create_index([("dataset_id", ASCENDING)], background=True)
     except Exception as exc:  # noqa: BLE001
         print(f"[db] Index creation warning: {exc}", file=sys.stderr)
 

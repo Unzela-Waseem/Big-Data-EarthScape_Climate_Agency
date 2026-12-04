@@ -1,54 +1,130 @@
-{% extends 'base.html' %}{% block title %}Sign in — EarthScape{% endblock %}{% block content %}
-<div class="login-layout">
-    <section class="login-photo">
-        {% include '_earth.html' %}
-        <a href="{{ url_for('home') }}" class="brand-lockup login-brand"><span class="brand-mark"><i
-                    class="bi bi-globe-americas"></i></span><span>EarthScape<small>CLIMATE AGENCY</small></span></a>
-        <div class="login-now" aria-live="polite">
-            <p class="login-tag">Climate insights for a changing world.</p>
-            <div class="login-now-row">
-                <div class="login-temp"><span data-wx="temp">--</span><sup>°</sup></div>
-                <div class="login-place">
-                    <div class="login-city" data-wx="city">—</div>
-                    <div class="login-clock" data-wx-clock>--:--</div>
-                </div>
-                <i class="bi bi-cloud-sun login-icon" data-wx="icon"></i>
-            </div>
-        </div>
-    </section>
+{% extends 'base.html' %}
+{% block title %}Sign in — EarthScape Climate Agency{% endblock %}
 
-    <section class="login-panel">
-        <div class="login-card">
-            <a href="{{ url_for('home') }}" class="brand-lockup p-0 mb-4 only-mobile"><span class="brand-mark"><i
-                        class="bi bi-globe-americas"></i></span><span>EarthScape<small>CLIMATE AGENCY</small></span></a>
-            <h1 class="login-title">Welcome back</h1>
-            <p class="login-sub">Use your agency account to continue.</p>
-            <form method="post" action="{{ url_for('login') }}" class="login-form">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <label class="form-label" for="username">Username</label>
-                <input class="form-control mb-4" id="username" name="username" autocomplete="username"
-                    placeholder="Your username" required>
-                <label class="form-label" for="password">Password</label>
-                <input class="form-control mb-4" type="password" id="password" name="password"
-                    autocomplete="current-password" placeholder="Your password" required>
-                <button class="btn btn-glow w-100" type="submit">Sign in securely <i
-                        class="bi bi-arrow-right ms-1"></i></button>
-            </form>
-            <p class="login-note"><i class="bi bi-shield-lock me-1"></i>Access is limited to authorized Admin and
-                Analyst accounts.</p>
+{% block content %}
+<div class="login-page-wrap">
+  <div class="login-modal-box">
 
-            <div class="login-details">
-                <h2 class="login-details-title">Right now · <span data-wx="label">Checking the sky…</span></h2>
-                <div class="ld-row"><span>Feels like</span><b><span data-wx="feels">—</span>°</b><i
-                        class="bi bi-thermometer-half"></i></div>
-                <div class="ld-row"><span>Today's high</span><b><span data-wx="tmax">—</span>°</b><i
-                        class="bi bi-thermometer-sun"></i></div>
-                <div class="ld-row"><span>Humidity</span><b><span data-wx="humidity">—</span>%</b><i
-                        class="bi bi-droplet"></i></div>
-                <div class="ld-row"><span>Wind</span><b><span data-wx="wind">—</span> km/h</b><i class="bi bi-wind"></i>
-                </div>
-                <div class="ld-source" data-wx="source"></div>
-            </div>
+    <!-- Left Side: Login Form -->
+    <div class="login-left-panel">
+      <div>
+        <div class="login-brand-header">
+          <a href="{{ url_for('home') }}" class="login-brand-pill" title="EarthScape Climate Agency">
+            <img src="{{ url_for('static', filename='img/logo-tight.png') }}" alt="EarthScape Climate Agency" class="login-brand-logo">
+          </a>
         </div>
-    </section>
-</div>{% endblock %}
+
+        <div class="login-form-heading">
+          <h1>Welcome back</h1>
+          <p>Access the EarthScape Climate Agency portal</p>
+        </div>
+
+        {% with messages = get_flashed_messages(with_categories=true) %}
+          {% if messages %}
+            <div class="login-card-alerts mb-3">
+              {% for category, message in messages %}
+                <div class="alert alert-{{ 'danger' if category in ['error', 'danger'] else category }} py-2 px-3 small rounded-pill d-flex align-items-center gap-2 mb-2" role="alert">
+                  <i class="bi bi-exclamation-circle-fill"></i>
+                  <span>{{ message }}</span>
+                </div>
+              {% endfor %}
+            </div>
+          {% endif %}
+        {% endwith %}
+
+        <form method="post" action="{{ url_for('login') }}" class="login-pill-form" id="loginForm">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+          <div class="login-field-group">
+            <label class="login-pill-label" for="username">Username</label>
+            <input class="login-pill-input" id="username" name="username" autocomplete="username"
+                   placeholder="Enter your username" required autofocus>
+          </div>
+
+          <div class="login-field-group">
+            <label class="login-pill-label" for="password">Password</label>
+            <div class="login-pwd-wrapper">
+              <input class="login-pill-input" type="password" id="password" name="password"
+                     autocomplete="current-password" placeholder="••••••••••••" required>
+              <button type="button" class="pwd-eye-toggle" id="togglePasswordBtn" aria-label="Toggle password visibility">
+                <i class="bi bi-eye" id="pwdEyeIcon"></i>
+              </button>
+            </div>
+          </div>
+
+          <button class="btn-theme-pill" type="submit">
+            <span>Sign In</span>
+            <i class="bi bi-arrow-right"></i>
+          </button>
+        </form>
+      </div>
+
+      <div class="login-left-footer">
+        <span>Authorized Personnel Only</span>
+        <a href="{{ url_for('home') }}">Terms &amp; Conditions</a>
+      </div>
+    </div>
+
+    <!-- Right Side: Thematic Visual Card -->
+    <div class="login-right-visual">
+      <img src="{{ url_for('static', filename='img/earth_network.jpg') }}" alt="EarthScape Climate Network" class="visual-photo-img">
+      <div class="visual-photo-overlay"></div>
+
+      <!-- Top Row: Floating Status Badge & Close Button -->
+      <div class="visual-top-bar">
+        <div class="floating-telemetry-badge">
+          <span class="live-dot-pulse"></span>
+          <div>
+            <strong>Climate Briefing 09:30 AM</strong>
+            <small>Live Satellite Telemetry</small>
+          </div>
+        </div>
+        <a href="{{ url_for('home') }}" class="btn-card-close" title="Back to home" aria-label="Close">
+          <i class="bi bi-x-lg"></i>
+        </a>
+      </div>
+
+      <!-- Bottom: Glass Calendar & Weather Widget -->
+      <div class="visual-bottom-cards">
+        <div class="floating-glass-calendar">
+          <div class="cal-header">
+            <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
+          </div>
+          <div class="cal-dates">
+            <span>22</span><span>23</span><span>24</span><span class="cal-active">25</span><span>26</span><span>27</span><span>28</span>
+          </div>
+          <div class="glass-weather-stat">
+            <div class="glass-stat-text">
+              <span class="glass-label">Live Local Conditions</span>
+              <div class="glass-temp"><span data-wx="temp">--</span><sup>°C</sup> · <span data-wx="city">Detecting…</span></div>
+            </div>
+            <i class="bi bi-cloud-sun glass-icon" data-wx="icon"></i>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const toggleBtn = document.getElementById('togglePasswordBtn');
+  const pwdInput = document.getElementById('password');
+  const eyeIcon = document.getElementById('pwdEyeIcon');
+
+  if (toggleBtn && pwdInput && eyeIcon) {
+    toggleBtn.addEventListener('click', function() {
+      if (pwdInput.type === 'password') {
+        pwdInput.type = 'text';
+        eyeIcon.className = 'bi bi-eye-slash';
+      } else {
+        pwdInput.type = 'password';
+        eyeIcon.className = 'bi bi-eye';
+      }
+    });
+  }
+});
+</script>
+{% endblock %}

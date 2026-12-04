@@ -18,18 +18,23 @@
 {% if logged_in %}
 <div class="app-shell">
   <aside class="app-sidebar">
-    <a class="brand-lockup" href="{{ url_for('dashboard') }}"><span class="brand-mark"><i class="bi bi-globe-americas"></i></span><span>EarthScape<small>CLIMATE AGENCY</small></span></a>
+    <a class="brand-lockup" href="{{ url_for('dashboard') }}" title="EarthScape Climate Agency"><img src="{{ url_for('static', filename='img/logo-tight.png') }}" alt="EarthScape Climate Agency" class="brand-logo-img"></a>
     <div class="sidebar-caption">WORKSPACE</div>
     <nav class="side-nav" aria-label="Main navigation">
       <a href="{{ url_for('dashboard') }}" class="side-link"><i class="bi bi-grid-1x2"></i>Overview</a>
       <a href="{{ url_for('explorer') }}" class="side-link"><i class="bi bi-table"></i>Data explorer</a>
       <a href="{{ url_for('analysis') }}" class="side-link"><i class="bi bi-bar-chart-line"></i>Analysis</a>
       <a href="{{ url_for('live') }}" class="side-link"><i class="bi bi-broadcast"></i>Live monitor</a>
+      {% if session.get('role') in ['admin', 'analyst'] %}
+      <a href="{{ url_for('upload') }}" class="side-link"><i class="bi bi-cloud-arrow-up"></i>Upload dataset</a>
       <a href="{{ url_for('predict') }}" class="side-link"><i class="bi bi-stars"></i>Prediction</a>
+      {% endif %}
       <a href="{{ url_for('forecast') }}" class="side-link"><i class="bi bi-calendar3"></i>Forecast</a>
       <a href="{{ url_for('models_page') }}" class="side-link"><i class="bi bi-cpu"></i>Model performance</a>
       <a href="{{ url_for('alerts_page') }}" class="side-link"><i class="bi bi-bell"></i>Alerts</a>
+      {% if session.get('role') in ['admin', 'analyst'] %}
       <a href="{{ url_for('feedback') }}" class="side-link"><i class="bi bi-chat-square-text"></i>My feedback</a>
+      {% endif %}
     </nav>
     {% if session.get('role') == 'admin' %}
     <div class="sidebar-caption mt-4">ADMINISTRATION</div>
@@ -45,9 +50,24 @@
   <main class="app-main">
     <header class="topbar">
       <button class="mobile-nav-toggle" type="button" aria-label="Toggle navigation" onclick="document.body.classList.toggle('nav-open')"><i class="bi bi-list"></i></button>
-      <div class="topbar-title">EarthScape <span>/ {% block crumb %}Workspace{% endblock %}</span></div>
-      <div class="dropdown"><button class="wx-chip" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Change weather city"><i class="bi bi-cloud-sun" data-wx="icon"></i><b data-wx="temp">--</b><span>°C</span><em data-wx="city">Weather</em></button><ul class="dropdown-menu wx-menu" data-wx-menu></ul></div>
-      <div class="user-pill"><div class="dropdown notification-menu"><button class="notification-toggle" id="notificationToggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notifications"><i class="bi bi-bell"></i><span class="notification-count d-none" id="notificationCount">0</span></button><div class="dropdown-menu dropdown-menu-end notification-dropdown" aria-labelledby="notificationToggle"><div class="notification-header"><strong>Notifications</strong><button class="btn btn-sm btn-link p-0" id="markNotificationsRead" type="button">Mark all read</button></div><div id="notificationList" class="notification-list"><div class="notification-empty">Checking notifications…</div></div></div></div><span class="avatar"><i class="bi bi-person"></i></span><span>{{ session.get('username','') }}<small>{{ session.get('role','')|title }}</small></span><form method="post" action="{{ url_for('logout') }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="logout-link border-0 bg-transparent" type="submit" aria-label="Log out" title="Log out"><i class="bi bi-box-arrow-right"></i></button></form></div>
+      <div class="topbar-search-wrap">
+        <i class="bi bi-search topbar-search-icon"></i>
+        <input type="text" id="topbarCitySearch" class="topbar-search-input" placeholder="Search for a city, place or location…" list="topbarCitiesList" autocomplete="off" aria-label="Search city location">
+        <datalist id="topbarCitiesList">
+          <option value="Karachi">
+          <option value="Dubai">
+          <option value="London">
+          <option value="New York">
+          <option value="Tokyo">
+          <option value="Paris">
+          <option value="Sydney">
+          <option value="Mumbai">
+        </datalist>
+      </div>
+      <div class="topbar-right-actions">
+        <div class="dropdown"><button class="wx-chip" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Change weather city"><i class="bi bi-cloud-sun" data-wx="icon"></i><b data-wx="temp">--</b><span>°C</span><em data-wx="city">Weather</em></button><ul class="dropdown-menu wx-menu" data-wx-menu></ul></div>
+        <div class="user-pill"><div class="dropdown notification-menu"><button class="notification-toggle" id="notificationToggle" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Notifications"><i class="bi bi-bell"></i><span class="notification-count d-none" id="notificationCount">0</span></button><div class="dropdown-menu dropdown-menu-end notification-dropdown" aria-labelledby="notificationToggle"><div class="notification-header"><strong>Notifications</strong><button class="btn btn-sm btn-link p-0" id="markNotificationsRead" type="button">Mark all read</button></div><div id="notificationList" class="notification-list"><div class="notification-empty">Checking notifications…</div></div></div></div><span class="avatar"><i class="bi bi-person"></i></span><span>{{ session.get('username','') }}<small>{{ session.get('role','')|title }}</small></span><form method="post" action="{{ url_for('logout') }}" class="d-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="logout-link border-0 bg-transparent" type="submit" aria-label="Log out" title="Log out"><i class="bi bi-box-arrow-right"></i></button></form></div>
+      </div>
     </header>
     <section class="page-content">
 {% else %}
