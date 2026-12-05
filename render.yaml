@@ -1,0 +1,30 @@
+services:
+  - type: web
+    name: earthscape-climate-agency
+    runtime: python
+    rootDir: earthscape_website
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn --bind 0.0.0.0:$PORT app:app
+    healthCheckPath: /login
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_FULL_NAME
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ANALYST_USERNAME
+        sync: false
+      - key: ANALYST_PASSWORD
+        sync: false
+      - key: DATA_DIR
+        value: ./data/cleaned
+      - key: FLASK_ENV
+        value: production
