@@ -9,12 +9,11 @@ import json
 import math
 import os
 import copy
-import tempfile
 import threading
 import time
 import uuid
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 from flask import g
 
@@ -1208,37 +1207,41 @@ def _parse_required_float(value):
     return num
 
 
-def _pending_upload_path(token):
-    try:
-        safe_token = uuid.UUID(str(token)).hex
-    except (ValueError, TypeError):
-        return None
-    return os.path.join(tempfile.gettempdir(), f"earthscape_upload_{safe_token}.json")
+_PENDING_UPLOAD_TTL_SECONDS = 30 * 60
 
 
-def _save_pending_upload(payload):
+def _save_pending_upload(db, payload, username):
+    """Store a validated preview in MongoDB so confirm works across instances."""
     token = uuid.uuid4().hex
-    path = _pending_upload_path(token)
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(payload, fh)
+    created_at = _now()
+    db.pending_uploads.create_index([("token", 1)], unique=True, background=True)
+    db.pending_uploads.create_index(
+        [("expires_at", 1)], expireAfterSeconds=0, name="pending_uploads_ttl", background=True
+    )
+    db.pending_uploads.insert_one({
+        "token": token,
+        "username": username or "unknown",
+        "rows": payload,
+        "created_at": created_at,
+        "expires_at": created_at + timedelta(seconds=_PENDING_UPLOAD_TTL_SECONDS),
+    })
     return token
 
 
-def _load_pending_upload(token, remove=False):
-    path = _pending_upload_path(token)
-    if not path or not os.path.isfile(path):
+def _load_pending_upload(db, token, username, remove=False):
+    """Read a non-expired preview owned by the current session user."""
+    if not token or not isinstance(token, str):
         return None
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
-    except (OSError, ValueError):
-        data = None
+    query = {
+        "token": token,
+        "username": username or "unknown",
+        "expires_at": {"$gt": _now()},
+    }
     if remove:
-        try:
-            os.remove(path)
-        except OSError:
-            pass
-    return data
+        document = db.pending_uploads.find_one_and_delete(query)
+    else:
+        document = db.pending_uploads.find_one(query, {"_id": 0, "rows": 1})
+    return document.get("rows") if document else None
 
 
 def _parse_uploaded_dataset(file_storage, db):
@@ -1391,15 +1394,17 @@ def upload():
 
         old_token = session.pop("pending_upload_token", None)
         if old_token:
-            _load_pending_upload(old_token, remove=True)
+            _load_pending_upload(db, old_token, session.get("username"), remove=True)
 
-        session["pending_upload_token"] = _save_pending_upload(payload)
+        session["pending_upload_token"] = _save_pending_upload(
+            db, payload, session.get("username")
+        )
         return redirect(url_for("upload"))
 
     pending_preview = None
     token = session.get("pending_upload_token")
     if token:
-        pending_data = _load_pending_upload(token, remove=False)
+        pending_data = _load_pending_upload(db, token, session.get("username"), remove=False)
         if pending_data is not None:
             pending_preview = {
                 "filename": pending_data["filename"],
@@ -1425,7 +1430,10 @@ def upload_confirm():
         return render_template("error.html", message="Database connection failed, please try again later.")
 
     token = session.pop("pending_upload_token", None)
-    payload = _load_pending_upload(token, remove=True) if token else None
+    payload = (
+        _load_pending_upload(db, token, session.get("username"), remove=True)
+        if token else None
+    )
     if payload is None:
         flash("No pending upload found to confirm. Please upload your file again.", "warning")
         return redirect(url_for("upload"))
@@ -1479,7 +1487,9 @@ def upload_confirm():
 def upload_cancel():
     token = session.pop("pending_upload_token", None)
     if token:
-        _load_pending_upload(token, remove=True)
+        db = _db_or_error()
+        if db is not None:
+            _load_pending_upload(db, token, session.get("username"), remove=True)
     flash("Pending upload cancelled.", "info")
     return redirect(url_for("upload"))
 
