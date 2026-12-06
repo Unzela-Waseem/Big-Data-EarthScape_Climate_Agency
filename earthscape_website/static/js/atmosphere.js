@@ -26,12 +26,6 @@
     snow: { label: 'Snowfall', icon: 'bi-cloud-snow' }
   };
 
-  // Used only when the browser cannot reach Open-Meteo. Shown with a "sample" badge.
-  const DEMO = {
-    karachi: [38, 0, 1], dubai: [42, 0, 1], mumbai: [29, 63, 1], london: [11, 61, 1],
-    moscow: [-4, 73, 1], new_york: [9, 3, 1], tokyo: [18, 1, 1], sydney: [22, 95, 1]
-  };
-
   const reduceMotion = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
   const $ = (s, r) => (r || document).querySelector(s);
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
@@ -50,14 +44,9 @@
   /* ---------- data ---------- */
   let store = {}, storeAt = 0, inflight = null;
 
-  function demoFor(key) {
-    const d = DEMO[key], t = d[0];
-    const days = [], today = new Date();
-    for (let i = 0; i < 7; i++) {
-      const dt = new Date(today); dt.setDate(today.getDate() + i);
-      days.push({ date: dt, tmax: Math.round(t + Math.sin(i * 1.3) * 3), code: i % 3 === 2 && d[1] > 50 ? 3 : d[1] });
-    }
-    return { key, temp: t, feels: t, humidity: null, wind: null, code: d[1], isDay: true, cond: classify(d[1], t, true), days, live: false };
+  function unavailableFor(key) {
+    return { key, temp: null, feels: null, humidity: null, wind: null, code: 3, isDay: true,
+      cond: 'cloud', days: [], live: false, unavailable: true };
   }
 
   function fetchAll() {
@@ -84,7 +73,8 @@
         store = out; storeAt = Date.now(); return store;
       })
       .catch(() => {
-        const out = {}; KEYS.forEach(k => { out[k] = demoFor(k); });
+        // Never substitute invented readings for a live weather feed.
+        const out = {}; KEYS.forEach(k => { out[k] = unavailableFor(k); });
         store = out; storeAt = Date.now(); return store;
       })
       .finally(() => { inflight = null; });
@@ -149,7 +139,8 @@
     const set = (name, val) => $$('[data-wx="' + name + '"]').forEach(el => { el.textContent = val; });
     set('temp', num(d.temp)); set('city', city.n); set('country', city.c); set('label', meta.label);
     set('feels', num(d.feels)); set('tmax', d.days && d.days[0] ? num(d.days[0].tmax) : '—'); set('humidity', d.humidity == null ? '—' : num(d.humidity));
-    set('wind', d.wind == null ? '—' : num(d.wind)); set('source', d.live ? 'Live · Open-Meteo' : 'Sample data · offline');
+    set('wind', d.wind == null ? '—' : num(d.wind));
+    set('source', d.live ? 'Live · Open-Meteo' : 'Live feed unavailable');
     $$('[data-wx="icon"]').forEach(el => { el.className = 'bi ' + meta.icon; });
     const minEl = document.getElementById('heroTempMin');
     if (minEl && d.days && d.days[0]) {
@@ -402,7 +393,7 @@
           p.y -= p.v * dt; p.ph += dt; p.x += Math.sin(p.ph * 1.4) * 10 * dt;
           if (p.y < -8) { p.y = H + 8; p.x = rnd(0, W); }
           const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 5);
-          g.addColorStop(0, 'rgba(255,190,110,' + p.a + ')'); g.addColorStop(1, 'rgba(255,140,60,0)');
+          g.addColorStop(0, 'rgba(97,211,255,' + p.a + ')'); g.addColorStop(1, 'rgba(42,145,220,0)');
           ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, p.r * 5, 0, 6.283); ctx.fill();
         }
       } else if (mode === 'cloud' || mode === 'fog') {

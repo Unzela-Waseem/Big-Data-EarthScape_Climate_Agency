@@ -70,9 +70,9 @@ body[data-weather=night] {
 }
 
 body[data-weather=hot] {
-  --accent: #ffa24d;
-  --sky-top: #1a0a04;
-  --sky-bot: #5e2509
+  --accent: #61d3ff;
+  --sky-top: #061a30;
+  --sky-bot: #0e4a73
 }
 
 body[data-weather=rain] {
@@ -1357,7 +1357,7 @@ a:hover {
 }
 
 .wx-pill.cond-hot i {
-  color: #ffa24d
+  color: #61d3ff
 }
 
 .wx-pill.cond-rain i {
